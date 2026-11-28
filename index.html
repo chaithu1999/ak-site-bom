@@ -1003,9 +1003,9 @@ function photoOwner(r, g){ return g || r; }
 function photoBlock(r, g){
   var o = photoOwner(r, g), at = ids(r, g), list = o.photos || [], n = list.length;
   var thumbs = list.map(function(p, i){
-    return '<button type="button" class="thumb" data-view="' + i + '" ' + at + ' aria-label="View photo ' + (i + 1) + '"><img src="/_blob/' + esc(p) + '" alt="" loading="lazy"></button>';
+    return '<button type="button" class="thumb" data-view="' + i + '" ' + at + ' aria-label="View photo ' + (i + 1) + '"><img src="/_blob/' + esc(p) + '" alt="" loading="lazy" decoding="async"></button>';
   }).join('');
-  var can = ASSETS && !readOnly && n < MAXP;
+  var can = ASSETS && !readOnly && n < MAXP && busyN === 0;
   return '<div class="photos"><span class="lbl">Photos' + (n ? ' (' + n + ')' : '') + '</span>' +
     (thumbs ? '<div class="prow">' + thumbs + '</div>' : '') +
     '<div class="prow">' + (ASSETS && !readOnly
@@ -1015,6 +1015,16 @@ function photoBlock(r, g){
       : (n ? '' : '<span class="pcount">No photos yet</span>')) + '</div></div>';
 }
 var pendingTarget = null, busyN = 0;
+function refreshPhotos(){
+  var s = S(); if(!s) return;
+  Array.prototype.forEach.call(view.querySelectorAll('.photos'), function(el){
+    var b = el.querySelector('[data-r]'); if(!b) return;
+    var r = room(b.dataset.r); if(!r) return;
+    var g = b.dataset.g ? r.gangs.filter(function(x){ return x.id === b.dataset.g; })[0] : null;
+    if(b.dataset.g && !g) return;
+    var tmp = document.createElement('div'); tmp.innerHTML = photoBlock(r, g); el.replaceWith(tmp.firstChild);
+  });
+}
 function findOwner(t){
   var r = room(t.r); if(!r) return null;
   if(t.g){ var g = r.gangs.filter(function(x){ return x.id === t.g; })[0]; return g ? {r: r, o: g} : null; }
@@ -1024,6 +1034,7 @@ function loadImg(src){
   return new Promise(function(res, rej){ var im = new Image(); im.onload = function(){ res(im); }; im.onerror = function(){ rej(new Error('image')); }; im.src = src; });
 }
 async function shrink(file){
+  await new Promise(function(r){ setTimeout(r, 40); });
   var src, w, h, close = null;
   try{
     var bmp = await createImageBitmap(file, {imageOrientation: 'from-image'});
@@ -1033,11 +1044,11 @@ async function shrink(file){
     try{ var im = await loadImg(url); src = im; w = im.naturalWidth; h = im.naturalHeight; close = function(){ URL.revokeObjectURL(url); }; }
     catch(e2){ URL.revokeObjectURL(url); return file; }
   }
-  var sc = Math.min(1, 1600 / Math.max(w, h)), cw = Math.max(1, Math.round(w * sc)), ch = Math.max(1, Math.round(h * sc));
+  var sc = Math.min(1, 1280 / Math.max(w, h)), cw = Math.max(1, Math.round(w * sc)), ch = Math.max(1, Math.round(h * sc));
   var c = document.createElement('canvas'); c.width = cw; c.height = ch;
   c.getContext('2d').drawImage(src, 0, 0, cw, ch);
   if(close) close();
-  return await new Promise(function(res){ c.toBlob(function(b){ res(b || file); }, 'image/jpeg', 0.82); });
+  return await new Promise(function(res){ c.toBlob(function(b){ res(b || file); }, 'image/jpeg', 0.78); });
 }
 function photoErr(e){
   var c = e && e.code;
@@ -1052,7 +1063,7 @@ async function addPhotos(files, t){
   for(var i = 0; i < files.length; i++){
     var f = findOwner(t); if(!f) return;
     if((f.o.photos || []).length >= MAXP){ toast('Up to ' + MAXP + ' photos for each room or box.'); return; }
-    busyN++; toast('Uploading photo' + (files.length > 1 ? ' ' + (i + 1) + ' of ' + files.length : '') + '…', true);
+    busyN++; refreshPhotos(); toast('Uploading photo' + (files.length > 1 ? ' ' + (i + 1) + ' of ' + files.length : '') + '… please wait', true);
     try{
       var blob = await shrink(files[i]);
       var res = await ASSETS.upload(blob);
@@ -1060,10 +1071,9 @@ async function addPhotos(files, t){
       if(!f2){ try{ await ASSETS.delete(res.id); }catch(e){} return; }
       f2.o.photos = (f2.o.photos || []).concat([res.id]);
       queueSave(S().id);
-      var y = window.scrollY; render(); window.scrollTo(0, y);
       toast('Photo added');
     }catch(e){ toast(photoErr(e)); }
-    finally{ busyN--; }
+    finally{ busyN--; refreshPhotos(); }
   }
 }
 function pickPhotos(which, t){ pendingTarget = t; var inp = $(which === 'cam' ? '#fileCam' : '#fileUp'); inp.value = ''; inp.click(); }

@@ -243,6 +243,7 @@ tr.tot td{font-weight:700;border-bottom:0}
 
 <main class="wrap" id="view"></main>
 
+<datalist id="lighttypes"><option value="Panel"><option value="COB"><option value="Cylinder"><option value="Spot"><option value="Strip 8mm"><option value="Strip 15mm"><option value="Strip Outdoor"><option value="Pendant"><option value="Track light"><option value="Wall washer"><option value="Bulb"></datalist>
 <datalist id="angles"><option value="15"><option value="24"><option value="36"><option value="60"><option value="90"><option value="120"></datalist>
 <datalist id="places"><option value="Ceiling"><option value="Cove"><option value="Wall"><option value="Mirror"><option value="Wardrobe"><option value="Staircase"><option value="Profile"><option value="Outdoor"></datalist>
 <datalist id="floors"><option value="Basement"><option value="Ground floor"><option value="1st floor"><option value="2nd floor"><option value="3rd floor"><option value="Terrace"><option value="Outdoor"></datalist>
@@ -280,7 +281,17 @@ var LOGO_B64 = 'iVBORw0KGgoAAAANSUhEUgAAANwAAADcCAIAAACUOFjWAABX/klEQVR42u29e3BU
 var SIZES = ['2','4','6','8','12','16'];
 var LIGHT_TYPES = ['Panel','COB','Cylinder','Spot','Strip 8mm','Strip 15mm','Strip Outdoor'];
 var TEMPS = ['3K','4K','6K'];
-function isStrip(t){ return String(t).indexOf('Strip') === 0; }
+function isStrip(t){ return /strip/i.test(String(t)); }
+function canonType(t){
+  t = String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, 40);
+  for(var i = 0; i < LIGHT_TYPES.length; i++){ if(LIGHT_TYPES[i].toLowerCase() === t.toLowerCase()) return LIGHT_TYPES[i]; }
+  return t;
+}
+function usedTypes(T){
+  var ks = Object.keys(T.byType), out = LIGHT_TYPES.filter(function(t){ return T.byType[t]; });
+  ks.forEach(function(k){ if(out.indexOf(k) < 0) out.push(k); });
+  return out;
+}
 function num(v){ var x = Number(v); return (v !== '' && v != null && isFinite(x) && x > 0) ? x : 0; }
 function r2(x){ return Math.round(x * 100) / 100; }
 function has(v){ return v !== '' && v != null && isFinite(Number(v)); }
@@ -617,7 +628,7 @@ function buildWorkbook(ExcelJS, st, dateStr, photoData){
   sr++;
   sect('Lights by type and colour temperature');
   thead([[2, 'Type', true], [3, '3K'], [4, '4K'], [5, '6K'], [6, 'Total'], [7, 'Unit']]);
-  var used = LIGHT_TYPES.filter(function(t){ return T.byType[t]; });
+  var used = usedTypes(T);
   if(!used.length){ cellAt(2, 'No lights entered', {left: true}); sr++; }
   used.forEach(function(t){ var b = T.byType[t];
     cellAt(2, t, {left: true}); cellAt(3, b['3K']); cellAt(4, b['4K']); cellAt(5, b['6K']); cellAt(6, b.total); cellAt(7, b.unit); sr++; });
@@ -759,7 +770,7 @@ function normSite(s){
     (Array.isArray(r.lights) ? r.lights : []).forEach(function(l){
       if(!l || typeof l !== 'object') return;
       var q = Number(l.qty);
-      room.lights.push({id: clean(l.id || uid()) || uid(), type: pick(l.type, LIGHT_TYPES, 'Panel'), place: String(l.place || ''),
+      room.lights.push({id: clean(l.id || uid()) || uid(), type: canonType(l.type) || 'Panel', place: String(l.place || ''),
         temp: pick(l.temp, TEMPS, '3K'), tunable: l.tunable === 'Yes' ? 'Yes' : 'No', dimmable: l.dimmable === 'Yes' ? 'Yes' : 'No',
         angle: numOrBlank(l.angle), watts: numOrBlank(l.watts), qty: isFinite(q) && q >= 0 ? q : 0, note: String(l.note || '')});
     });
@@ -805,7 +816,32 @@ function readLocal(){
 }
 
 /* ---------- saving to the online store ---------- */
-var dirty = {}, inflight = {}, again = {}, timers = {};
+var dirty = {}, inflight = {}, again = {}, timers = {}, base = {}, sentRevs = {};
+function cp(o){ return JSON.parse(JSON.stringify(o)); }
+function rj(r){ return JSON.stringify(normSite({rooms: [r]}).rooms[0]); }
+function qj(x){ return JSON.stringify([x.quote, x.extras]); }
+/* A teammate saved while we have unsaved edits: keep our changed rooms, take theirs for the rest. */
+function mergeInto(L, R, id){
+  var B = base[id] || null, bm = {}, lm = {}, rm = {}, i;
+  if(B) B.rooms.forEach(function(x){ bm[x.id] = rj(x); });
+  L.rooms.forEach(function(x){ lm[x.id] = x; });
+  R.rooms.forEach(function(x){ rm[x.id] = x; });
+  var out = [];
+  R.rooms.forEach(function(rr){
+    var lr = lm[rr.id];
+    if(lr){ out.push(bm[rr.id] !== undefined && rj(lr) === bm[rr.id] ? rr : lr); }
+    else if(bm[rr.id] !== undefined && rj(rr) === bm[rr.id]) { /* we deleted it, they did not change it */ }
+    else out.push(rr);
+  });
+  L.rooms.forEach(function(lr){
+    if(rm[lr.id]) return;
+    if(bm[lr.id] === undefined || rj(lr) !== bm[lr.id]) out.push(lr);
+  });
+  L.rooms = out.length ? out : L.rooms;
+  ['site', 'loc', 'siteType', 'neutral', 'gst'].forEach(function(k){ if(!B || L[k] === B[k]) L[k] = R[k]; });
+  if(B && qj(L) === qj(B)){ L.quote = R.quote; L.extras = R.extras; }
+  base[id] = cp(R);
+}
 var pricesDirty = false, pricesBusy = false, pricesTimer = null, pricesAgain = false;
 function stamp(){ return new Date().toLocaleTimeString('en-IN', {hour: 'numeric', minute: '2-digit'}); }
 function anyDirty(){ return pricesDirty || Object.keys(dirty).length > 0; }
@@ -843,9 +879,11 @@ async function flush(id){
   if(!s){ delete dirty[id]; setStatus(); return; }
   if(inflight[id]){ again[id] = true; return; }
   inflight[id] = true;
-  var rev0 = s.rev, bad = null;
+  var rev0 = s.rev, bad = null, sent = JSON.parse(JSON.stringify(s));
+  (sentRevs[id] = sentRevs[id] || {})[rev0] = true;
   try{
-    await DB.doc('sites/' + id).set(JSON.parse(JSON.stringify(s)));
+    await DB.doc('sites/' + id).set(sent);
+    base[id] = cp(normSite(sent));
     var now = site(id); if(now && now.rev !== rev0) again[id] = true;
     failing = '';
   }catch(e){
@@ -1224,7 +1262,7 @@ function lightHTML(r, l, li){
   return '<div class="light">' +
     '<div class="card-top"><strong>Light ' + (li + 1) + '</strong><div class="card-meta"><button type="button" class="btn small danger" data-del="light" ' + at + '>Remove</button></div></div>' +
     '<div class="grid">' +
-      field('Light type', '<select ' + at + ' data-k="type">' + LIGHT_TYPES.map(function(t){ return '<option' + (t === l.type ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>') +
+      field('Light type (pick or type a new one)', '<input type="text" list="lighttypes" ' + at + ' data-k="type" data-ltype="1" data-strip="' + (strip ? 1 : 0) + '" value="' + esc(l.type) + '" placeholder="e.g. COB, Pendant, Track" autocomplete="off">') +
       field('Place of light', '<input type="text" list="places" ' + at + ' data-k="place" value="' + esc(l.place) + '" placeholder="e.g. Cove, ceiling" autocomplete="off">') +
       field('Colour temp', seg(at, 'temp', TEMPS, l.temp)) +
       field('Tunable', seg(at, 'tunable', ['Yes', 'No'], l.tunable)) +
@@ -1280,7 +1318,7 @@ function summaryHTML(){
   html += '<div class="panel"><h2>Item totals</h2><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="n">Qty</th></tr></thead><tbody>' +
     items.map(function(x){ return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + x[1] + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
 
-  var used = LIGHT_TYPES.filter(function(t){ return T.byType[t]; });
+  var used = usedTypes(T);
   html += '<div class="panel"><h2>Lighting</h2><div class="tbl-wrap">' + (used.length
     ? '<table><thead><tr><th>Type</th><th class="n">3K</th><th class="n">4K</th><th class="n">6K</th><th class="n">Total</th><th>Unit</th></tr></thead><tbody>' +
       used.map(function(t){ var b = T.byType[t]; return '<tr><td>' + esc(t) + '</td><td class="n">' + b['3K'] + '</td><td class="n">' + b['4K'] + '</td><td class="n">' + b['6K'] + '</td><td class="n">' + b.total + '</td><td>' + b.unit + '</td></tr>'; }).join('') +
@@ -1444,6 +1482,12 @@ view.addEventListener('input', function(e){
 view.addEventListener('change', function(e){
   var el = e.target;
   if(el.tagName === 'SELECT' && el.dataset.k){ setField(el); render(); }
+  if(el.dataset && el.dataset.ltype){
+    var t = target(el); if(!t || !t.o) return;
+    var was = el.dataset.strip === '1', nt = canonType(el.value) || 'Panel';
+    t.o.type = nt; el.value = nt; scheduleSave();
+    if(was !== isStrip(nt)) render();
+  }
 });
 
 function cloneRoom(r){
@@ -1664,10 +1708,15 @@ function onSites(snap){
       return;
     }
     var data = ch.doc.data(); if(!data) return;
-    if(dirty[id] || inflight[id]) return;
     var cur = site(id);
     if(cur && cur.rev && cur.rev === data.rev) return;
+    if(cur && sentRevs[id] && sentRevs[id][data.rev]) return;
     var ns = normSite(Object.assign({}, data, {id: id}));
+    if(cur && (dirty[id] || inflight[id])){
+      mergeInto(cur, ns, id); if(inflight[id]) again[id] = true;
+      if(id === A.cur) changedCur = true; return;
+    }
+    base[id] = cp(ns);
     if(cur){ A.sites[A.sites.indexOf(cur)] = ns; if(id === A.cur) changedCur = true; }
     else A.sites.push(ns);
   });

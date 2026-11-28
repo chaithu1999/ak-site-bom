@@ -42,7 +42,7 @@ async function mk(b,opts={},seed){
  await ctx.route('**/_blob/*',r=>{const id=r.request().url().split('/_blob/')[1];blobs.has(id)?r.fulfill({body:PNG,contentType:'image/png'}):r.fulfill({status:404,body:''})});
  const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!/fonts|ERR_FAILED|404/.test(m.text()))errs.push(m.text())});
  await p.exposeFunction('__getStore',()=>({sites:snapAll(),prices:store.get('settings/prices')||null}));
- await p.exposeFunction('__dbSet',async(path,j)=>{if(failWrites>0){failWrites--;return'network'};writes++;store.set(path,JSON.parse(j));setTimeout(pushAll,30);return'ok'});
+ await p.exposeFunction('__dbSet',async(path,j)=>{if(failWrites>0){failWrites--;return'network'};writes++;console.log('W',Date.now()%100000,path,JSON.parse(j).rooms.length,JSON.parse(j).rooms.map(r=>r.name).join(',')+' loc='+JSON.parse(j).loc);store.set(path,JSON.parse(j));setTimeout(pushAll,30);return'ok'});
  await p.exposeFunction('__dbDel',async(path)=>{store.delete(path);setTimeout(pushAll,30)});
  let n=0;await p.exposeFunction('__upload',async()=>{if(uploadFail)return'fail';const id='blob'+Date.now().toString(36)+(n++);blobs.add(id);return id});
  await p.exposeFunction('__delBlob',async(id)=>{blobs.delete(id)});
@@ -92,12 +92,26 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  await p.click('[data-dup="room"]');await sleep(300);
  const rooms=await p.evaluate(()=>[...document.querySelectorAll('.room')].map(r=>r.querySelectorAll('.thumb').length));
  ok('duplicate room has no photos',rooms.length===2&&rooms[1]===0,JSON.stringify(rooms));
+ console.log('T cob start',Date.now()%100000);
+ // custom light type
+ await p.click('#tab-light');await p.click('[data-add="light"]');
+ const lt=p.locator('input[data-ltype]').first();await lt.fill('cob');await lt.blur();
+ ok('typed cob becomes COB',(await lt.inputValue())==='COB',await lt.inputValue());
+ await lt.fill('Pendant');await lt.blur();await p.fill('input[data-k="qty"][data-l]','3');
+ await p.click('#tab-sum');ok('summary shows custom type Pendant',/Pendant/.test(await p.locator('#view').innerText()));
+ await lt.count();await p.click('#tab-light');const l2=p.locator('input[data-ltype]').first();await l2.fill('LED strip x');await l2.blur();
+console.log('DBG',JSON.stringify(await p.evaluate(()=>[document.querySelector('#view').innerText.slice(0,600), document.querySelector('input[data-ltype]').value])));
+ ok('custom strip name switches to metres',/length \(metres\)/i.test(await p.locator('#view').innerText()));
+ await l2.fill('Pendant');await l2.blur();
+ await p.click('#tab-auto');
  // summary photo count + Excel photos
  await p.click('#tab-sum');ok('summary lists Photos',/Photos/.test(await p.locator('#view').innerText()));
  await p.click('#btnDownload');await p.waitForFunction(()=>window.__saves.length>0,null,{timeout:15000});
  const sv=await p.evaluate(()=>window.__saves[0]);const wb=new ExcelJS.Workbook();await wb.xlsx.load(Buffer.from(sv.b64,'base64'));
  ok('xlsx has Photos sheet',!!wb.getWorksheet('Photos'),wb.worksheets.map(w=>w.name).join(','));
  const ph=wb.getWorksheet('Photos');ok('Photos sheet has images',ph&&ph.getImages().length>=2,ph&&ph.getImages().length);
+{const v=[...store.values()].find(v=>v&&v.rooms);console.log('ERRS',A.errs.join('|'));console.log('STORE1',v.rooms.length,JSON.stringify(v.rooms.map(r=>[r.name,r.photos.length,r.lights.length,r.gangs.map(g=>g.photos.length+'/'+g.sw)])),writes, await p.locator('#saveState').innerText());}
+ await sleep(1500);
  // ---- User B (shared)
  const B=await mk(b);await B.p.goto(URL);await B.p.waitForSelector('#siteName');
  ok('user B sees A\'s site',(await B.p.inputValue('#siteName'))==='Sharma Residence');
@@ -106,6 +120,12 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  await B.p.fill('#siteLoc','Rajahmundry');await sleep(1800);
  await p.click('#tab-auto');
  ok('A gets B live edit',(await p.inputValue('#siteLoc'))==='Rajahmundry',await p.inputValue('#siteLoc'));
+ // simultaneous edits to different parts of the same site
+ await sleep(1500);
+ await B.p.fill('#siteLoc','Amalapuram');await sleep(150);await p.fill('.room-name >> nth=0','Master Suite');console.log('N1',await p.locator('.room-name').first().inputValue());await sleep(2500);console.log('N2',await p.locator('.room-name').first().inputValue());
+ {const v=[...store.values()].find(v=>v&&v.rooms);ok('merge keeps both users edits',v.loc==='Amalapuram'&&v.rooms[0].name==='Master Suite',v.loc+'|'+v.rooms[0].name);}
+ await B.p.locator('#siteLoc').blur();await sleep(600);
+ ok('B also sees A room rename',await B.p.locator('.room-name').first().inputValue()==='Master Suite',await B.p.locator('.room-name').first().inputValue());
  // failure + retry
  failWrites=2;await p.fill('#siteName','Sharma Villa');await sleep(900);
  ok('shows not saved while failing',/Not saved|Saving/.test(await p.locator('#saveState').innerText()),await p.locator('#saveState').innerText());
@@ -119,6 +139,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  await p.click('.roominfo .thumb');await p.click('#lbDel');await p.click('#lbDel');await sleep(500);
  ok('photo removed & asset deleted',(await p.evaluate(()=>window.__deleted.length))===1);
  // Clear all double confirm deletes photos
+{const v=[...store.values()].find(v=>v&&v.rooms);console.log('STORE',v.site,v.rooms.length,JSON.stringify(v.rooms.map(r=>[r.name,r.photos.length,r.lights.length,r.gangs.map(g=>g.photos.length+'/'+g.sw)])));}
+ console.log('DBG2',JSON.stringify(await p.evaluate(()=>({tab:document.querySelector('[aria-selected=true]').id,thumbs:document.querySelectorAll('.thumb').length,gangs:document.querySelectorAll('.gang').length,rooms:S_=document.querySelectorAll('.room').length,txt:document.querySelector('#view').innerText.slice(0,200)}))));
  await p.click('.gang .thumb');await p.click('#lbClose');
  await p.click('#btnClear');await p.click('#mOk');ok('clear has 2nd step',/step 2 of 2/i.test(await p.locator('#mStep').innerText()));await p.click('#mOk');await sleep(1200);
  ok('clear wiped site online',[...store.values()].find(v=>v&&v.rooms).site==='');

@@ -105,6 +105,22 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:.75}
 .empty{padding:22px;border:1px dashed var(--line);border-radius:12px;color:var(--muted);text-align:center;background:var(--surface)}
 .hint{color:var(--muted);font-size:13px;margin:2px 0 0}
 .foot{margin-top:8px;font-size:13px;color:var(--muted)}
+.notice{display:flex;flex-direction:column;gap:8px;padding-top:12px}
+.note{border-radius:10px;padding:10px 14px;background:var(--warn-soft);color:var(--warn);display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}
+.note.info{background:var(--accent-soft);color:var(--accent)}
+.note .btn{margin-left:auto}
+.state .card{max-width:480px;margin:32px auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:12px;align-items:center;text-align:center}
+.state p{margin:0;color:var(--muted)}
+.photos{display:flex;flex-direction:column;gap:8px}
+.photos .prow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.thumb{width:72px;height:72px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface2);cursor:pointer}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb img.bad{opacity:.15}
+.pcount{font-size:12px;color:var(--muted)}
+.lightbox{position:fixed;inset:0;z-index:55;background:rgba(5,12,15,.94);display:flex;flex-direction:column;gap:8px;padding:max(12px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))}
+.lightbox img{flex:1;min-height:0;width:100%;object-fit:contain}
+.lb-cap{color:#e7eef1;text-align:center;font-size:14px}
+.lb-bar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .roominfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;padding:12px;border-radius:10px;background:var(--surface2);border:1px solid var(--line)}
 
 /* summary + quotation */
@@ -196,6 +212,10 @@ tr.tot td{font-weight:700;border-bottom:0}
   </div>
 </header>
 
+<div class="wrap notice" id="notice"></div>
+
+<section class="wrap state" id="stateCard"></section>
+
 <section class="wrap sitebar" aria-label="Saved sites">
   <select id="siteSel" aria-label="Switch site"></select>
   <button type="button" class="btn small" id="btnNewSite">+ New site</button>
@@ -238,6 +258,18 @@ tr.tot td{font-weight:700;border-bottom:0}
     </div>
   </div>
 </div>
+<div class="lightbox" id="lightbox" hidden>
+  <div class="lb-cap" id="lbCap"></div>
+  <img id="lbImg" alt="Site photo">
+  <div class="lb-bar">
+    <button type="button" class="btn" id="lbPrev">Previous</button>
+    <button type="button" class="btn" id="lbNext">Next</button>
+    <button type="button" class="btn danger" id="lbDel">Remove photo</button>
+    <button type="button" class="btn primary" id="lbClose">Close</button>
+  </div>
+</div>
+<input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="fileUp" accept="image/*" multiple hidden>
 <div class="toast" id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -405,7 +437,7 @@ function quoteTotals(st){
 }
 
 /* ---------- workbook ---------- */
-function buildWorkbook(ExcelJS, st, dateStr){
+function buildWorkbook(ExcelJS, st, dateStr, photoData){
   var wb = new ExcelJS.Workbook();
   wb.creator = 'AK Site BOM'; wb.created = new Date();
   wb.calcProperties = {fullCalcOnLoad: true};
@@ -633,46 +665,91 @@ function buildWorkbook(ExcelJS, st, dateStr){
     Q.getCell(FIRST, 2).value = 'No items yet'; Q.getCell(FIRST, 2).font = {italic: true, color: {argb: 'FF566872'}};
   }
   Q.views = [{state: 'frozen', ySplit: HR}]; page(Q);
+
+  /* ---------- Photos ---------- */
+  var prow = [];
+  ord.forEach(function(o){
+    var room = o.room, rl = roomLabel(room, o.idx);
+    (room.photos || []).forEach(function(id){ prow.push({floor: floorOf(room), room: rl, item: 'Room', id: id}); });
+    room.gangs.forEach(function(g, gi){
+      (g.photos || []).forEach(function(id){
+        prow.push({floor: floorOf(room), room: rl, id: id,
+          item: 'Gang box ' + (gi + 1) + ' (' + g.size + ' modular)' + (String(g.name || '').trim() ? ' – ' + g.name.trim() : '')});
+      });
+    });
+  });
+  if(prow.length){
+    var P = wb.addWorksheet('Photos');
+    widths(P, [6, 14, 24, 36, 44]);
+    top(P, 'AK SITE BOM – PHOTOS', 5);
+    head(P, HR, ['S.No', 'Floor', 'Room', 'Item', 'Photo']);
+    prow.forEach(function(x, i){
+      var rr = FIRST + i;
+      P.getRow(rr).height = 150;
+      P.getCell(rr, 1).value = i + 1; P.getCell(rr, 2).value = x.floor; P.getCell(rr, 3).value = x.room; P.getCell(rr, 4).value = x.item;
+      box(P, rr, rr, 5, [1, 2], [3, 4]);
+      var ph = photoData && photoData[x.id];
+      if(ph){
+        var iid = wb.addImage({base64: ph.b64, extension: 'jpeg'});
+        var sc = Math.min(1, 300 / ph.w, 190 / ph.h);
+        P.addImage(iid, {tl: {col: 4.04, row: rr - 1 + 0.04}, ext: {width: Math.round(ph.w * sc), height: Math.round(ph.h * sc)}});
+      } else { P.getCell(rr, 5).value = '(photo could not be loaded)'; }
+    });
+    P.views = [{state: 'frozen', ySplit: HR}]; page(P);
+  }
   return wb;
 }
 /*BUILD_END*/
 
 (function(){
 'use strict';
-var KEY = 'ak-site-bom-v2', OLD_KEY = 'site-bom-builder-v1';
+var UI_KEY = 'ak-site-bom-ui', KEY_V2 = 'ak-site-bom-v2', KEY_V1 = 'site-bom-builder-v1';
+var MAXP = 12;
 var $ = function(s){ return document.querySelector(s); };
 var view = $('#view');
-var storageOK = true;
-var FLOORS_OK = true;
+
+/* ---------- state ---------- */
+var DB = null, ASSETS = null, readOnly = false, loaded = false, dbOff = false, stale = false, failing = '';
+var A = {cur: '', tab: 'auto', sites: [], prices: {}};
+var localData = null;
 
 function uid(){ return Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3); }
 function clean(s){ return String(s).replace(/[^a-z0-9]/gi, ''); }
-function newGang(){ return {id: uid(), size: '4', name: '', sw: 0, fan: 0, sockS: 0, sockD: 0, heavy: 0, twoWay: 'Absent'}; }
+function newGang(){ return {id: uid(), size: '4', name: '', sw: 0, fan: 0, sockS: 0, sockD: 0, heavy: 0, twoWay: 'Absent', photos: []}; }
 function newLight(){ return {id: uid(), type: 'Panel', place: '', temp: '3K', tunable: 'No', dimmable: 'No', angle: '', watts: '', qty: 1, note: ''}; }
 function newDev(){ return {id: uid(), name: '', qty: 1, note: ''}; }
-function newRoom(){ return {id: uid(), name: '', floor: '', ceilH: '', falseCeil: '', gangs: [newGang()], ir: 'No', presence: 0, door: 0, note: '', devices: [], lights: []}; }
-function newSite(){ return {id: uid(), site: '', loc: '', siteType: '', neutral: '', rooms: [newRoom()], quote: {}, extras: [], gst: 18, updated: Date.now()}; }
+function newRoom(){ return {id: uid(), name: '', floor: '', ceilH: '', falseCeil: '', gangs: [newGang()], ir: 'No', presence: 0, door: 0, note: '', devices: [], lights: [], photos: []}; }
+function newSite(){ var t = Date.now(); return {id: uid(), site: '', loc: '', siteType: '', neutral: '', rooms: [newRoom()], quote: {}, extras: [], gst: 18, created: t, updated: t, rev: uid()}; }
 
 function pick(v, list, d){ v = String(v); return list.indexOf(v) >= 0 ? v : d; }
 function cnt(v){ var x = Math.floor(Number(v)); return isFinite(x) && x > 0 ? x : 0; }
 function numOrBlank(v){ if(v === '' || v == null) return ''; var x = Number(v); return isFinite(x) && x >= 0 ? x : ''; }
+function normPhotos(p){
+  var out = [];
+  (Array.isArray(p) ? p : []).forEach(function(x){ var id = clean(x || ''); if(id && out.length < MAXP) out.push(id); });
+  return out;
+}
+function normQ(q){
+  q = q || {};
+  return {model: String(q.model || ''), mrp: numOrBlank(q.mrp), disc: numOrBlank(q.disc), price: numOrBlank(q.price), by: q.by === 'disc' ? 'disc' : 'price'};
+}
 function normSite(s){
   if(!s || typeof s !== 'object') return newSite();
   var o = {id: clean(s.id || uid()) || uid(), site: String(s.site || ''), loc: String(s.loc || ''),
            siteType: pick(s.siteType, ['New construction', 'Retrofit'], ''), neutral: pick(s.neutral, ['Yes', 'No', 'Not checked'], ''),
-           rooms: [], quote: {}, extras: [], gst: 18, updated: Number(s.updated) || Date.now()};
+           rooms: [], quote: {}, extras: [], gst: 18, created: Number(s.created) || Date.now(), updated: Number(s.updated) || Date.now(), rev: String(s.rev || '')};
   if(isFinite(Number(s.gst)) && s.gst !== '' && s.gst != null) o.gst = Math.min(100, Math.max(0, Number(s.gst)));
   (Array.isArray(s.rooms) ? s.rooms : []).forEach(function(r){
     if(!r || typeof r !== 'object') return;
     var room = {id: clean(r.id || uid()) || uid(), name: String(r.name || ''), floor: String(r.floor || ''), ceilH: numOrBlank(r.ceilH),
                 falseCeil: pick(r.falseCeil, ['Yes', 'No'], ''), gangs: [], ir: r.ir === 'Yes' ? 'Yes' : 'No',
-                presence: cnt(r.presence), door: cnt(r.door), note: String(r.note || ''), devices: [], lights: []};
+                presence: cnt(r.presence), door: cnt(r.door), note: String(r.note || ''), devices: [], lights: [], photos: normPhotos(r.photos)};
     (Array.isArray(r.gangs) ? r.gangs : []).forEach(function(g){
       if(!g || typeof g !== 'object') return;
       var legacy = g.sockS === undefined && g.sockD === undefined ? cnt(g.sock) : 0;
       room.gangs.push({id: clean(g.id || uid()) || uid(), size: pick(g.size, SIZES, '4'), name: String(g.name || ''),
         sw: cnt(g.sw), fan: cnt(g.fan), sockS: g.sockS === undefined ? legacy : cnt(g.sockS), sockD: cnt(g.sockD), heavy: cnt(g.heavy),
-        twoWay: g.twoWay === 'Present' ? 'Present' : 'Absent'});
+        twoWay: g.twoWay === 'Present' ? 'Present' : 'Absent', photos: normPhotos(g.photos)});
     });
     (Array.isArray(r.devices) ? r.devices : []).forEach(function(d){
       if(!d || typeof d !== 'object') return;
@@ -695,55 +772,115 @@ function normSite(s){
   });
   return o;
 }
-function normQ(q){
-  q = q || {};
-  return {model: String(q.model || ''), mrp: numOrBlank(q.mrp), disc: numOrBlank(q.disc), price: numOrBlank(q.price), by: q.by === 'disc' ? 'disc' : 'price'};
-}
-function normRoot(a){
-  var root = {v: 2, cur: '', tab: 'auto', sites: [], prices: {}};
-  if(a && typeof a === 'object'){
-    root.tab = pick(a.tab, ['auto', 'light', 'sum', 'quote'], 'auto');
-    (Array.isArray(a.sites) ? a.sites : []).forEach(function(s){ root.sites.push(normSite(s)); });
-    if(a.prices && typeof a.prices === 'object') Object.keys(a.prices).forEach(function(k){ root.prices[k] = normQ(a.prices[k]); });
-    root.cur = String(a.cur || '');
-  }
-  if(!root.sites.length) root.sites.push(newSite());
-  if(!root.sites.some(function(s){ return s.id === root.cur; })) root.cur = root.sites[0].id;
-  return root;
-}
-function load(){
-  try{
-    var raw = localStorage.getItem(KEY);
-    if(raw) return normRoot(JSON.parse(raw));
-    var old = localStorage.getItem(OLD_KEY);
-    if(old){ var o = JSON.parse(old); var root = normRoot({sites: [o], tab: o && o.tab}); return root; }
-  }catch(e){ storageOK = false; }
-  return normRoot(null);
-}
-var A = load();
-function S(){ return A.sites.filter(function(s){ return s.id === A.cur; })[0]; }
+function normPrices(p){ var o = {}; if(p && typeof p === 'object') Object.keys(p).forEach(function(k){ o[k] = normQ(p[k]); }); return o; }
 
-/* ---------- saving ---------- */
-var saveTimer = null;
+function site(id){ return A.sites.filter(function(s){ return s.id === id; })[0]; }
+function S(){ return site(A.cur); }
+
+/* ---------- this device: view settings and the old on-device data ---------- */
+function loadUi(){
+  try{
+    var u = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+    A.tab = pick(u.tab, ['auto', 'light', 'sum', 'quote'], 'auto'); A.cur = String(u.cur || '');
+  }catch(e){}
+}
+function saveUi(){ try{ localStorage.setItem(UI_KEY, JSON.stringify({cur: A.cur, tab: A.tab})); }catch(e){} }
+function hasContent(s){
+  return !!(s.site || s.loc || s.rooms.some(function(r){ return r.name || r.lights.length || r.devices.length || r.gangs.some(function(g){ return boardUsed(g) > 0 || g.name; }); }));
+}
+function readLocal(){
+  try{
+    var raw = localStorage.getItem(KEY_V2), out = null;
+    if(raw){
+      var j = JSON.parse(raw), sites = (Array.isArray(j.sites) ? j.sites : []).map(normSite).filter(hasContent), prices = normPrices(j.prices);
+      if(sites.length || Object.keys(prices).length) out = {sites: sites, prices: prices};
+    }
+    if(!out){
+      var old = localStorage.getItem(KEY_V1);
+      if(old){ var s = normSite(JSON.parse(old)); if(hasContent(s)) out = {sites: [s], prices: {}}; }
+    }
+    return out;
+  }catch(e){ return null; }
+}
+
+/* ---------- saving to the online store ---------- */
+var dirty = {}, inflight = {}, again = {}, timers = {};
+var pricesDirty = false, pricesBusy = false, pricesTimer = null, pricesAgain = false;
 function stamp(){ return new Date().toLocaleTimeString('en-IN', {hour: 'numeric', minute: '2-digit'}); }
-function setSaveLabel(){
-  var el = $('#saveState');
-  if(storageOK){ el.textContent = 'Auto-saved on this device · ' + stamp(); el.classList.remove('bad'); }
-  else { el.textContent = 'Auto-save is blocked here. Download a Backup often.'; el.classList.add('bad'); }
+function anyDirty(){ return pricesDirty || Object.keys(dirty).length > 0; }
+function setStatus(){
+  var el = $('#saveState'), t, bad = false;
+  if(dbOff){ t = 'Online storage unavailable'; bad = true; }
+  else if(!loaded){ t = 'Connecting…'; }
+  else if(failing){ t = failing === 'retry' ? 'Not saved. No connection, retrying…' : 'Not saved: ' + failing; bad = true; }
+  else if(anyDirty()){ t = 'Saving…'; }
+  else if(stale){ t = 'Showing saved copy. Cannot reach the server yet.'; bad = true; }
+  else if(readOnly){ t = 'View only'; }
+  else { t = 'Saved online · ' + stamp(); }
+  el.textContent = t; el.classList.toggle('bad', bad);
 }
-function saveNow(){
-  clearTimeout(saveTimer); saveTimer = null;
-  try{ localStorage.setItem(KEY, JSON.stringify(A)); storageOK = true; }
-  catch(e){ storageOK = false; }
-  setSaveLabel();
+function errText(e){
+  var c = e && e.code;
+  if(c === 'quota_exceeded') return 'online storage is full';
+  if(c === 'invalid_argument') return 'you may not have edit access, or the site is too large';
+  if(c === 'revoked') return 'access was withdrawn';
+  if(c === 'resource_exhausted' || c === 'rate_limited') return 'too many changes at once, retrying';
+  return 'no connection';
 }
-function scheduleSave(){
-  S().updated = Date.now();
-  var el = $('#saveState'); el.textContent = 'Saving…';
-  clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250);
+function fatal(e){ var c = e && e.code; return c === 'quota_exceeded' || c === 'invalid_argument' || c === 'revoked'; }
+function queueSave(id){
+  var s = site(id); if(!s || !DB) return;
+  s.rev = uid(); s.updated = Date.now(); dirty[id] = true; setStatus();
+  if(inflight[id]){ again[id] = true; return; }
+  clearTimeout(timers[id]); timers[id] = setTimeout(function(){ flush(id); }, 700);
 }
-window.addEventListener('pagehide', function(){ if(saveTimer) saveNow(); });
-document.addEventListener('visibilitychange', function(){ if(document.hidden && saveTimer) saveNow(); });
+function scheduleSave(){ var s = S(); if(s) queueSave(s.id); }
+async function flush(id){
+  if(!DB) return;
+  clearTimeout(timers[id]); timers[id] = null;
+  var s = site(id);
+  if(!s){ delete dirty[id]; setStatus(); return; }
+  if(inflight[id]){ again[id] = true; return; }
+  inflight[id] = true;
+  var rev0 = s.rev, bad = null;
+  try{
+    await DB.doc('sites/' + id).set(JSON.parse(JSON.stringify(s)));
+    var now = site(id); if(now && now.rev !== rev0) again[id] = true;
+    failing = '';
+  }catch(e){
+    bad = e;
+    if(fatal(e)){ failing = errText(e); toast('Could not save: ' + errText(e) + '.'); }
+    else { failing = 'retry'; timers[id] = setTimeout(function(){ flush(id); }, 5000); }
+  }
+  inflight[id] = false;
+  if(!bad){
+    if(again[id]){ again[id] = false; return flush(id); }
+    delete dirty[id];
+  }
+  setStatus();
+}
+function queuePrices(){
+  if(!DB) return; pricesDirty = true; setStatus();
+  if(pricesBusy){ pricesAgain = true; return; }
+  clearTimeout(pricesTimer); pricesTimer = setTimeout(flushPrices, 700);
+}
+async function flushPrices(){
+  if(!DB) return;
+  if(pricesBusy){ pricesAgain = true; return; }
+  pricesBusy = true; var bad = null;
+  try{ await DB.doc('settings/prices').set({prices: JSON.parse(JSON.stringify(A.prices))}); if(!fatalSet()) failing = failing === 'retry' ? '' : failing; }
+  catch(e){ bad = e; if(fatal(e)){ failing = errText(e); } else { failing = 'retry'; pricesTimer = setTimeout(flushPrices, 5000); } }
+  pricesBusy = false;
+  if(!bad){ if(pricesAgain){ pricesAgain = false; return flushPrices(); } pricesDirty = false; }
+  setStatus();
+}
+function fatalSet(){ return false; }
+function flushAllNow(){
+  Object.keys(dirty).forEach(function(id){ if(!inflight[id]) flush(id); });
+  if(pricesDirty && !pricesBusy) flushPrices();
+}
+window.addEventListener('pagehide', flushAllNow);
+document.addEventListener('visibilitychange', function(){ if(document.hidden) flushAllNow(); });
 
 /* ---------- helpers ---------- */
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
@@ -765,10 +902,14 @@ function fitText(g){
   return u > n ? 'Over by ' + (u - n) + ' · use a bigger box' : u + ' of ' + n + ' modules used';
 }
 function inr(n){ return '₹' + Number(n).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function typingNow(){
+  var a = document.activeElement;
+  return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && (view.contains(a) || a.id === 'siteName' || a.id === 'siteLoc'));
+}
 
 /* ---------- site-level controls ---------- */
 function paintSiteSegs(){
-  var s = S();
+  var s = S(); if(!s) return;
   [['#segType', 'siteType', ['New construction', 'Retrofit']], ['#segNeutral', 'neutral', ['Yes', 'No', 'Not checked']]].forEach(function(x){
     $(x[0]).innerHTML = x[2].map(function(o){
       var on = s[x[1]] === o;
@@ -779,30 +920,212 @@ function paintSiteSegs(){
 function paintSiteSelect(){
   var sel = $('#siteSel');
   sel.innerHTML = A.sites.map(function(s){
-    var nm = String(s.site || '').trim() || 'Untitled site';
-    var loc = String(s.loc || '').trim();
+    var nm = String(s.site || '').trim() || 'Untitled site', loc = String(s.loc || '').trim();
     return '<option value="' + esc(s.id) + '"' + (s.id === A.cur ? ' selected' : '') + '>' + esc(nm + (loc ? ' · ' + loc : '')) + '</option>';
   }).join('');
 }
 function fillSite(){
-  var s = S(); $('#siteName').value = s.site; $('#siteLoc').value = s.loc; paintSiteSegs(); paintSiteSelect();
+  var s = S(); if(!s) return;
+  $('#siteName').value = s.site; $('#siteLoc').value = s.loc; paintSiteSegs(); paintSiteSelect();
 }
 document.addEventListener('click', function(e){
   var b = e.target.closest('[data-sseg]'); if(!b) return;
-  var s = S(), k = b.dataset.sseg;
+  var s = S(), k = b.dataset.sseg; if(!s) return;
   s[k] = s[k] === b.dataset.val ? '' : b.dataset.val;
   paintSiteSegs(); scheduleSave();
 });
-$('#siteName').addEventListener('input', function(e){ S().site = e.target.value; paintSiteSelect(); scheduleSave(); });
-$('#siteLoc').addEventListener('input', function(e){ S().loc = e.target.value; paintSiteSelect(); scheduleSave(); });
+$('#siteName').addEventListener('input', function(e){ var s = S(); if(!s) return; s.site = e.target.value; paintSiteSelect(); scheduleSave(); });
+$('#siteLoc').addEventListener('input', function(e){ var s = S(); if(!s) return; s.loc = e.target.value; paintSiteSelect(); scheduleSave(); });
 $('#siteSel').addEventListener('change', function(e){
-  if(saveTimer) saveNow();
-  A.cur = e.target.value; saveNow(); fillSite(); render(); window.scrollTo(0, 0);
+  A.cur = e.target.value; saveUi(); fillSite(); render(); window.scrollTo(0, 0);
 });
 $('#btnNewSite').addEventListener('click', function(){
-  var s = newSite(); A.sites.push(s); A.cur = s.id; saveNow(); fillSite(); render(); window.scrollTo(0, 0);
-  $('#siteName').focus(); toast('New site started. Your other sites are saved.');
+  var s = newSite(); A.sites.push(s); A.cur = s.id; saveUi(); queueSave(s.id);
+  chrome(); fillSite(); render(); window.scrollTo(0, 0); $('#siteName').focus(); toast('New site started. Your other sites are saved.');
 });
+$('#stateCard').addEventListener('click', function(e){
+  if(e.target.closest('[data-state="new"]')) $('#btnNewSite').click();
+  if(e.target.closest('[data-state="reload"]')) location.reload();
+});
+
+/* ---------- notices, empty states, view-only ---------- */
+function renderNotices(){
+  var h = '';
+  if(readOnly) h += '<div class="note">You have view-only access, so changes cannot be saved. Ask the owner to share this page with you as an Editor.</div>';
+  else if(loaded && !ASSETS) h += '<div class="note info">Photos can be added by people with Editor access. You can still see photos others added.</div>';
+  if(localData && !readOnly) h += '<div class="note info"><span>This device still holds ' + localData.sites.length + ' site' + (localData.sites.length === 1 ? '' : 's') +
+    ' saved by the earlier version of this page.</span><button type="button" class="btn small" id="btnMove">Move them online</button></div>';
+  $('#notice').innerHTML = h;
+}
+$('#notice').addEventListener('click', async function(e){
+  if(!e.target.closest('#btnMove') || !localData) return;
+  var btn = e.target.closest('#btnMove'); btn.disabled = true;
+  var moved = [];
+  localData.sites.forEach(function(s){ if(!site(s.id)){ s.rev = uid(); A.sites.push(s); moved.push(s.id); } });
+  Object.keys(localData.prices).forEach(function(k){ if(!A.prices[k]) A.prices[k] = localData.prices[k]; });
+  moved.forEach(function(id){ dirty[id] = true; });
+  await Promise.all(moved.map(function(id){ return flush(id); }));
+  if(Object.keys(localData.prices).length){ pricesDirty = true; await flushPrices(); }
+  if(!failing){
+    try{ localStorage.removeItem(KEY_V2); localStorage.removeItem(KEY_V1); }catch(err){}
+    localData = null; toast('Moved ' + moved.length + ' site' + (moved.length === 1 ? '' : 's') + ' online');
+  } else { toast('Could not move them yet. Try again when the connection is back.'); }
+  A.sites.sort(function(a, b){ return a.created - b.created; });
+  if(!S() && A.sites.length) A.cur = A.sites[0].id;
+  chrome(); fillSite(); render(); renderNotices();
+});
+function showState(kind){
+  var c = $('#stateCard');
+  if(kind === 'none'){ c.hidden = true; c.innerHTML = ''; return; }
+  c.hidden = false;
+  if(kind === 'loading') c.innerHTML = '<div class="card"><h2>Connecting to online storage…</h2><p>Your sites load in a moment.</p></div>';
+  if(kind === 'blocked') c.innerHTML = '<div class="card"><h2>Online storage is not available here</h2><p>This page keeps your sites online, so you must open it in a browser or the Claude app while signed in to Claude.</p><button type="button" class="btn primary" data-state="reload">Try again</button></div>';
+  if(kind === 'empty') c.innerHTML = '<div class="card"><h2>No sites yet</h2><p>' + (readOnly ? 'Nothing has been saved to this page yet.' : 'Start your first site. Everything you enter is saved online and shows on all your devices.') + '</p>' + (readOnly ? '' : '<button type="button" class="btn primary" data-state="new">+ New site</button>') + '</div>';
+}
+function chrome(){
+  var has = !!S();
+  $('.site').hidden = !has; $('.tabs').hidden = !has; view.hidden = !has;
+  var ready = loaded && !dbOff;
+  showState(dbOff ? 'blocked' : !loaded ? 'loading' : !has ? 'empty' : 'none');
+  $('#btnDownload').disabled = !has;
+  $('#btnClear').disabled = !has || readOnly;
+  $('#btnDelSite').disabled = !has || readOnly;
+  $('#btnNewSite').disabled = !ready || readOnly;
+  $('#btnRestore').disabled = !ready || readOnly;
+  $('#btnBackup').disabled = !ready;
+  $('#siteSel').disabled = !has;
+  view.inert = readOnly; $('.site').inert = readOnly;
+  renderNotices(); setStatus();
+}
+
+/* ---------- photos ---------- */
+function photoOwner(r, g){ return g || r; }
+function photoBlock(r, g){
+  var o = photoOwner(r, g), at = ids(r, g), list = o.photos || [], n = list.length;
+  var thumbs = list.map(function(p, i){
+    return '<button type="button" class="thumb" data-view="' + i + '" ' + at + ' aria-label="View photo ' + (i + 1) + '"><img src="/_blob/' + esc(p) + '" alt="" loading="lazy"></button>';
+  }).join('');
+  var can = ASSETS && !readOnly && n < MAXP;
+  return '<div class="photos"><span class="lbl">Photos' + (n ? ' (' + n + ')' : '') + '</span>' +
+    (thumbs ? '<div class="prow">' + thumbs + '</div>' : '') +
+    '<div class="prow">' + (ASSETS && !readOnly
+      ? '<button type="button" class="btn small" data-photo="cam" ' + at + (can ? '' : ' disabled') + '>Take photo</button>' +
+        '<button type="button" class="btn small" data-photo="up" ' + at + (can ? '' : ' disabled') + '>Upload photo</button>' +
+        (n >= MAXP ? '<span class="pcount">Limit of ' + MAXP + ' reached</span>' : '')
+      : (n ? '' : '<span class="pcount">No photos yet</span>')) + '</div></div>';
+}
+var pendingTarget = null, busyN = 0;
+function findOwner(t){
+  var r = room(t.r); if(!r) return null;
+  if(t.g){ var g = r.gangs.filter(function(x){ return x.id === t.g; })[0]; return g ? {r: r, o: g} : null; }
+  return {r: r, o: r};
+}
+function loadImg(src){
+  return new Promise(function(res, rej){ var im = new Image(); im.onload = function(){ res(im); }; im.onerror = function(){ rej(new Error('image')); }; im.src = src; });
+}
+async function shrink(file){
+  var src, w, h, close = null;
+  try{
+    var bmp = await createImageBitmap(file, {imageOrientation: 'from-image'});
+    src = bmp; w = bmp.width; h = bmp.height; close = function(){ try{ bmp.close(); }catch(e){} };
+  }catch(e){
+    var url = URL.createObjectURL(file);
+    try{ var im = await loadImg(url); src = im; w = im.naturalWidth; h = im.naturalHeight; close = function(){ URL.revokeObjectURL(url); }; }
+    catch(e2){ URL.revokeObjectURL(url); return file; }
+  }
+  var sc = Math.min(1, 1600 / Math.max(w, h)), cw = Math.max(1, Math.round(w * sc)), ch = Math.max(1, Math.round(h * sc));
+  var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+  if(close) close();
+  return await new Promise(function(res){ c.toBlob(function(b){ res(b || file); }, 'image/jpeg', 0.82); });
+}
+function photoErr(e){
+  var c = e && e.code;
+  if(c === 'too_large') return 'That photo is too large.';
+  if(c === 'unsupported_type') return 'That file type is not supported. Use a JPEG or PNG photo.';
+  if(c === 'quota_or_state') return 'Photo storage is full. Remove some photos first.';
+  if(c === 'rate_limited') return 'Too many uploads at once. Wait a moment and try again.';
+  if(c === 'not_granted' || c === 'capability_disabled' || c === 'capability_removed') return 'Photos can only be added by people with Editor access.';
+  return 'Could not upload the photo. Check your connection and try again.';
+}
+async function addPhotos(files, t){
+  for(var i = 0; i < files.length; i++){
+    var f = findOwner(t); if(!f) return;
+    if((f.o.photos || []).length >= MAXP){ toast('Up to ' + MAXP + ' photos for each room or box.'); return; }
+    busyN++; toast('Uploading photo' + (files.length > 1 ? ' ' + (i + 1) + ' of ' + files.length : '') + '…', true);
+    try{
+      var blob = await shrink(files[i]);
+      var res = await ASSETS.upload(blob);
+      var f2 = findOwner(t);
+      if(!f2){ try{ await ASSETS.delete(res.id); }catch(e){} return; }
+      f2.o.photos = (f2.o.photos || []).concat([res.id]);
+      queueSave(S().id);
+      var y = window.scrollY; render(); window.scrollTo(0, y);
+      toast('Photo added');
+    }catch(e){ toast(photoErr(e)); }
+    finally{ busyN--; }
+  }
+}
+function pickPhotos(which, t){ pendingTarget = t; var inp = $(which === 'cam' ? '#fileCam' : '#fileUp'); inp.value = ''; inp.click(); }
+['#fileCam', '#fileUp'].forEach(function(sel){
+  $(sel).addEventListener('change', function(e){
+    var files = Array.prototype.slice.call(e.target.files || []);
+    if(files.length && pendingTarget && ASSETS) addPhotos(files, pendingTarget);
+  });
+});
+/* lightbox */
+var lb = null;
+function lbShow(){
+  var f = findOwner(lb); if(!f || !(f.o.photos || []).length){ $('#lightbox').hidden = true; lb = null; return; }
+  var list = f.o.photos; lb.i = Math.max(0, Math.min(lb.i, list.length - 1));
+  var ri = S().rooms.indexOf(f.r), gi = lb.g ? f.r.gangs.indexOf(f.o) : -1;
+  $('#lbImg').src = '/_blob/' + list[lb.i];
+  $('#lbCap').textContent = roomLabel(f.r, ri) + (gi >= 0 ? ' · Gang box ' + (gi + 1) : ' · Room') + '  (' + (lb.i + 1) + ' of ' + list.length + ')';
+  $('#lbPrev').hidden = $('#lbNext').hidden = list.length < 2;
+  $('#lbDel').hidden = readOnly;
+  $('#lbDel').textContent = 'Remove photo'; $('#lbDel').classList.remove('armed');
+  $('#lightbox').hidden = false;
+}
+function lbClose(){ $('#lightbox').hidden = true; lb = null; $('#lbImg').removeAttribute('src'); }
+$('#lbClose').addEventListener('click', lbClose);
+$('#lbPrev').addEventListener('click', function(){ if(lb){ lb.i--; if(lb.i < 0) lb.i = (findOwner(lb).o.photos.length - 1); lbShow(); } });
+$('#lbNext').addEventListener('click', function(){ if(lb){ lb.i++; if(lb.i >= findOwner(lb).o.photos.length) lb.i = 0; lbShow(); } });
+$('#lbDel').addEventListener('click', async function(){
+  if(!lb) return;
+  if(!this.classList.contains('armed')){ this.classList.add('armed'); this.textContent = 'Tap again to remove'; var b = this; setTimeout(function(){ if(b.classList.contains('armed')){ b.classList.remove('armed'); b.textContent = 'Remove photo'; } }, 3000); return; }
+  var f = findOwner(lb); if(!f) return;
+  var id = f.o.photos[lb.i]; f.o.photos = f.o.photos.filter(function(p){ return p !== id; });
+  queueSave(S().id);
+  if(ASSETS){ try{ await ASSETS.delete(id); }catch(e){} }
+  var y = window.scrollY; render(); window.scrollTo(0, y); lbShow(); toast('Photo removed');
+});
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !$('#lightbox').hidden) lbClose(); });
+view.addEventListener('error', function(e){ if(e.target && e.target.tagName === 'IMG') e.target.classList.add('bad'); }, true);
+
+function allPhotoIds(s){
+  var out = [];
+  s.rooms.forEach(function(r){ (r.photos || []).forEach(function(p){ out.push(p); }); r.gangs.forEach(function(g){ (g.photos || []).forEach(function(p){ out.push(p); }); }); });
+  return out;
+}
+async function deletePhotos(list){
+  if(!ASSETS) return;
+  for(var i = 0; i < list.length; i++){ try{ await ASSETS.delete(list[i]); }catch(e){} }
+}
+function loadThumb(id){
+  return new Promise(function(res){
+    var im = new Image(), t = setTimeout(function(){ res(null); }, 8000);
+    im.onload = function(){
+      clearTimeout(t);
+      try{
+        var sc = Math.min(1, 360 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * sc), h = Math.round(im.naturalHeight * sc);
+        var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(im, 0, 0, w, h);
+        res({b64: c.toDataURL('image/jpeg', 0.8).split(',')[1], w: w, h: h});
+      }catch(e){ res(null); }
+    };
+    im.onerror = function(){ clearTimeout(t); res(null); };
+    im.src = '/_blob/' + id;
+  });
+}
 
 /* ---------- views ---------- */
 var folded = {};
@@ -818,7 +1141,8 @@ function roomInfo(r){
   return '<div class="roominfo">' +
     field('Floor / zone', '<input type="text" list="floors" ' + at + ' data-k="floor" value="' + esc(r.floor) + '" placeholder="e.g. Ground floor" autocomplete="off">') +
     field('Ceiling height (ft)', '<input type="number" inputmode="decimal" min="0" step="0.5" ' + at + ' data-k="ceilH" data-num="dec" value="' + esc(r.ceilH) + '" placeholder="e.g. 10">') +
-    field('False ceiling', seg(at, 'falseCeil', ['Yes', 'No'], r.falseCeil)) + '</div>';
+    field('False ceiling', seg(at, 'falseCeil', ['Yes', 'No'], r.falseCeil)) +
+    '<div class="full">' + photoBlock(r, null) + '</div></div>';
 }
 function gangHTML(r, g, gi){
   var at = ids(r, g), over = boardUsed(g) > Number(g.size);
@@ -834,6 +1158,7 @@ function gangHTML(r, g, gi){
       field('Single sockets (1 module)', stepper(at, 'sockS', g.sockS, 'Single sockets')) +
       field('Double sockets (2 modules)', stepper(at, 'sockD', g.sockD, 'Double sockets')) +
       field('2-way', seg(at, 'twoWay', ['Present', 'Absent'], g.twoWay)) +
+      '<div class="full">' + photoBlock(r, g) + '</div>' +
     '</div></div>';
 }
 function devHTML(r, d){
@@ -894,7 +1219,7 @@ function roomLight(r, i){
 }
 function addRoomBtn(){ return '<button type="button" class="btn ghost" data-add="room" style="width:100%">+ Add room</button>'; }
 function noRooms(){ return '<div class="empty">No rooms yet. Add the first room to start.</div><div style="height:12px"></div>' + addRoomBtn(); }
-function foot(){ return '<p class="foot">Everything you type is saved automatically on this device and survives a refresh. Clearing your browser data removes it, so use Backup now and then and download the Excel when you finish a site.</p>'; }
+function foot(){ return '<p class="foot">Everything you enter is saved online as you type and shows on every device you open this page on. Use Backup now and then to keep a copy of your sites as a file, and download the Excel when you finish a site.</p>'; }
 
 function summaryHTML(){
   var s = S(), T = totals(s), issues = [];
@@ -925,7 +1250,7 @@ function summaryHTML(){
 
   var items = [['Rooms', T.rooms], ['Gang boxes', T.gangTotal], ['Switches', T.sw], ['Fans', T.fan], ['Single sockets', T.sockS], ['Double sockets', T.sockD],
     ['Sockets in total (a double counts as 2)', T.sockS + 2 * T.sockD], ['Heavy loads', T.heavy], ['Boards with 2-way', T.twoWay], ['Rooms needing IR', T.ir],
-    ['Presence sensors', T.presence], ['Door sensors', T.door]];
+    ['Presence sensors', T.presence], ['Door sensors', T.door], ['Photos', allPhotoIds(s).length]];
   T.devOrder.forEach(function(k){ items.push([T.devices[k].name, T.devices[k].qty]); });
   html += '<div class="panel"><h2>Item totals</h2><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="n">Qty</th></tr></thead><tbody>' +
     items.map(function(x){ return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + x[1] + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
@@ -984,10 +1309,10 @@ function quoteTotalsHTML(s){
 }
 function quoteHTML(){
   var s = S();
-  if(ensureQuote(s)) scheduleSave();
+  if(!readOnly && ensureQuote(s)) scheduleSave();
   QL = quoteLines(s);
   return '<div class="panel"><h2>Quotation</h2>' +
-    '<p class="hint" style="margin-bottom:12px">Lines come from your BOM. Type the model and MRP, then either the discounted price or the discount %. Model and prices are remembered on this device for the next site.</p>' +
+    '<p class="hint" style="margin-bottom:12px">Lines come from your BOM. Type the model and MRP, then either the discounted price or the discount %. Model and prices are shared with your team and reused on the next site.</p>' +
     (QL.length
       ? '<div class="tbl-wrap"><table class="qtbl"><thead><tr><th>#</th><th>Item</th><th>Qty</th><th>Model</th><th class="n">MRP (₹)</th><th class="n">Disc %</th><th class="n">Discounted price (₹)</th><th class="n">Total</th><th></th></tr></thead><tbody id="qbody">' +
         QL.map(function(l, i){ return quoteRow(l, i, s); }).join('') + '</tbody></table></div>'
@@ -1028,7 +1353,7 @@ function onQuoteInput(el){
   var q = s.quote[l.key] || (s.quote[l.key] = normQ({}));
   applyPrice(q, f, el.value);
   A.prices[l.key] = normQ(q);
-  scheduleSave(); refreshQuoteRow(i, el);
+  scheduleSave(); queuePrices(); refreshQuoteRow(i, el);
 }
 function applyPrice(q, f, raw){
   if(f === 'model'){ q.model = raw; return; }
@@ -1046,19 +1371,24 @@ function applyPrice(q, f, raw){
   }
 }
 
+var pendingRender = false;
 function render(focusSel){
-  var tab = A.tab;
+  var s = S(), tab = A.tab;
   ['auto', 'light', 'sum', 'quote'].forEach(function(t){ $('#tab-' + t).setAttribute('aria-selected', String(t === tab)); });
-  var s = S();
+  if(!s){ view.innerHTML = ''; return; }
   if(tab === 'auto') view.innerHTML = (s.rooms.length ? s.rooms.map(roomAuto).join('') + addRoomBtn() : noRooms()) + foot();
   else if(tab === 'light') view.innerHTML = (s.rooms.length ? s.rooms.map(roomLight).join('') + addRoomBtn() : noRooms()) + foot();
   else if(tab === 'sum') view.innerHTML = summaryHTML();
   else view.innerHTML = quoteHTML();
   if(focusSel){ var el = view.querySelector(focusSel); if(el){ el.focus(); } }
 }
+document.addEventListener('focusout', function(){
+  if(!pendingRender) return;
+  setTimeout(function(){ if(pendingRender && !typingNow()){ pendingRender = false; fillSite(); render(); } }, 200);
+});
 
 /* ---------- state edits ---------- */
-function room(id){ return S().rooms.filter(function(r){ return r.id === id; })[0]; }
+function room(id){ var s = S(); return s ? s.rooms.filter(function(r){ return r.id === id; })[0] : null; }
 function target(el){
   var r = room(el.dataset.r); if(!r) return null;
   if(el.dataset.g) return {r: r, o: r.gangs.filter(function(g){ return g.id === el.dataset.g; })[0], kind: 'g'};
@@ -1071,9 +1401,6 @@ function refreshFit(el, t){
   var card = el.closest('.gang'); if(!card) return;
   var f = card.querySelector('.fit'); f.textContent = fitText(t.o);
   f.classList.toggle('over', boardUsed(t.o) > Number(t.o.size));
-}
-function syncRoomFields(t, k, el){
-  /* the same room name/floor/ceiling field exists on two tabs, only one is shown; nothing to sync */
 }
 function setField(el){
   var t = target(el); if(!t || !t.o) return;
@@ -1096,9 +1423,9 @@ view.addEventListener('change', function(e){
 
 function cloneRoom(r){
   var c = JSON.parse(JSON.stringify(r));
-  c.id = uid();
+  c.id = uid(); c.photos = [];
   c.name = String(r.name || '').trim() ? r.name.trim() + ' (copy)' : '';
-  c.gangs.forEach(function(g){ g.id = uid(); });
+  c.gangs.forEach(function(g){ g.id = uid(); g.photos = []; });
   c.lights.forEach(function(l){ l.id = uid(); });
   c.devices.forEach(function(d){ d.id = uid(); });
   return c;
@@ -1106,7 +1433,9 @@ function cloneRoom(r){
 var armTimers = new WeakMap();
 view.addEventListener('click', function(e){
   var b = e.target.closest('button'); if(!b || !view.contains(b)) return;
-  var d = b.dataset, s = S();
+  var d = b.dataset, s = S(); if(!s) return;
+  if(d.photo){ var tg = {r: d.r, g: d.g || ''}; if(ASSETS) pickPhotos(d.photo, tg); return; }
+  if(d.view !== undefined){ lb = {r: d.r, g: d.g || '', i: Number(d.view)}; lbShow(); return; }
   if(d.seg){
     var t = target(b); if(!t || !t.o) return;
     var already = t.o[d.seg] === d.val;
@@ -1156,31 +1485,31 @@ view.addEventListener('click', function(e){
     }
     if(d.del === 'extra'){ s.extras = s.extras.filter(function(x2){ return x2.id !== d.x; }); scheduleSave(); render(); return; }
     var rr = room(d.r); if(!rr) return;
-    if(d.del === 'room') s.rooms = s.rooms.filter(function(x3){ return x3.id !== d.r; });
-    if(d.del === 'gang') rr.gangs = rr.gangs.filter(function(x4){ return x4.id !== d.g; });
+    var gone = [];
+    if(d.del === 'room'){ gone = allPhotoIds({rooms: [rr]}); s.rooms = s.rooms.filter(function(x3){ return x3.id !== d.r; }); }
+    if(d.del === 'gang'){ var gg = rr.gangs.filter(function(x4){ return x4.id === d.g; })[0]; gone = gg ? (gg.photos || []).slice() : []; rr.gangs = rr.gangs.filter(function(x4){ return x4.id !== d.g; }); }
     if(d.del === 'light') rr.lights = rr.lights.filter(function(x5){ return x5.id !== d.l; });
     if(d.del === 'device') rr.devices = rr.devices.filter(function(x6){ return x6.id !== d.d; });
     scheduleSave(); render();
+    if(gone.length) deletePhotos(gone);
   }
 });
 
 document.querySelector('.tabs').addEventListener('click', function(e){
   var b = e.target.closest('[data-tab]'); if(!b) return;
-  A.tab = b.dataset.tab; scheduleSave(); render(); window.scrollTo(0, 0);
+  A.tab = b.dataset.tab; saveUi(); render(); window.scrollTo(0, 0);
 });
 
 /* ---------- toast ---------- */
 var toastTimer;
-function toast(msg){
+function toast(msg, sticky){
   var t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.hidden = true; }, 4200);
+  clearTimeout(toastTimer); if(!sticky) toastTimer = setTimeout(function(){ t.hidden = true; }, 4200);
 }
 
 /* ---------- confirmation dialogs (one or two steps) ---------- */
 var modal = $('#modal'), mStages = [], mIdx = 0, mDone = null, lastFocus = null;
-function confirmFlow(stages, done, from){
-  mStages = stages; mIdx = 0; mDone = done; lastFocus = from || null; showStage();
-}
+function confirmFlow(stages, done, from){ mStages = stages; mIdx = 0; mDone = done; lastFocus = from || null; showStage(); }
 function showStage(){
   var s = mStages[mIdx];
   $('#mStep').textContent = mStages.length > 1 ? 'Step ' + (mIdx + 1) + ' of ' + mStages.length : 'Confirm';
@@ -1199,25 +1528,28 @@ $('#mOk').addEventListener('click', function(){
 $('#btnClear').addEventListener('click', function(){
   var nm = String(S().site || '').trim() || 'this site';
   confirmFlow([
-    {title: 'Clear all details?', text: 'This erases everything entered for ' + nm + ': site details, rooms, gang boxes, lights and quotation prices. Other saved sites and your price list stay.', ok: 'Yes, continue'},
-    {title: 'Are you absolutely sure?', text: 'This cannot be undone. If you may need this data, cancel and download a Backup or the Excel first.', ok: 'Yes, clear everything'}
+    {title: 'Clear all details?', text: 'This erases everything entered for ' + nm + ': site details, rooms, gang boxes, lights, photos and quotation prices. Other saved sites and your price list stay.', ok: 'Yes, continue'},
+    {title: 'Are you absolutely sure?', text: 'This cannot be undone, and the change reaches everyone using this page. If you may need this data, cancel and download a Backup or the Excel first.', ok: 'Yes, clear everything'}
   ], function(){
-    var id = S().id, fresh = newSite(); fresh.id = id;
-    A.sites = A.sites.map(function(x){ return x.id === id ? fresh : x; });
-    saveNow(); fillSite(); render(); window.scrollTo(0, 0); toast('All details cleared');
+    var old = S(), photos = allPhotoIds(old), fresh = newSite(); fresh.id = old.id; fresh.created = old.created;
+    A.sites = A.sites.map(function(x){ return x.id === old.id ? fresh : x; });
+    queueSave(fresh.id); fillSite(); render(); window.scrollTo(0, 0); toast('All details cleared');
+    deletePhotos(photos);
   }, this);
 });
 $('#btnDelSite').addEventListener('click', function(){
   var nm = String(S().site || '').trim() || 'Untitled site';
   confirmFlow([
-    {title: 'Delete this site?', text: '"' + nm + '" will be removed from this device, with all its rooms and prices.', ok: 'Yes, continue'},
-    {title: 'Delete for good?', text: 'This cannot be undone. Cancel and take a Backup first if you may need it.', ok: 'Yes, delete site'}
-  ], function(){
-    var id = S().id;
+    {title: 'Delete this site?', text: '"' + nm + '" will be removed online, with all its rooms, photos and prices. This reaches everyone using this page.', ok: 'Yes, continue'},
+    {title: 'Delete for good?', text: 'This cannot be undone and its photos are deleted too. Cancel and take a Backup first if you may need it.', ok: 'Yes, delete site'}
+  ], async function(){
+    var s = S(), id = s.id, photos = allPhotoIds(s);
+    try{ await DB.doc('sites/' + id).delete(); }catch(e){ toast('Could not delete the site. Check your connection and try again.'); return; }
+    clearTimeout(timers[id]); delete dirty[id]; delete again[id];
     A.sites = A.sites.filter(function(x){ return x.id !== id; });
-    if(!A.sites.length) A.sites.push(newSite());
-    A.cur = A.sites[0].id;
-    saveNow(); fillSite(); render(); window.scrollTo(0, 0); toast('Site deleted');
+    A.cur = A.sites.length ? A.sites[0].id : ''; saveUi();
+    chrome(); fillSite(); render(); window.scrollTo(0, 0); toast('Site deleted');
+    deletePhotos(photos);
   }, this);
 });
 
@@ -1238,25 +1570,32 @@ $('#btnDownload').addEventListener('click', async function(){
   btn.disabled = true;
   try{
     var s = S();
-    if(ensureQuote(s)) scheduleSave();
+    if(!readOnly && ensureQuote(s)) scheduleSave();
+    var photoData = {}, pids = allPhotoIds(s);
+    if(pids.length){
+      toast('Preparing ' + pids.length + ' photo' + (pids.length === 1 ? '' : 's') + '…', true);
+      for(var i = 0; i < pids.length; i += 4){
+        var chunk = pids.slice(i, i + 4), got = await Promise.all(chunk.map(loadThumb));
+        chunk.forEach(function(id, k){ if(got[k]) photoData[id] = got[k]; });
+      }
+    }
     var d = new Date();
     var dateStr = d.toLocaleDateString('en-GB', {day: '2-digit', month: 'short', year: 'numeric'});
-    var wb = buildWorkbook(ExcelJS, s, dateStr);
+    var wb = buildWorkbook(ExcelJS, s, dateStr, photoData);
     var buf = await wb.xlsx.writeBuffer();
     var name = 'AK_BOM_' + (safeName(s.site) || 'Site') + '_' + isoDate(d) + '.xlsx';
     await dl.save({filename: name, data: new Blob([buf], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
     toast('Excel file saved');
   }catch(err){ dlError(err); }
-  finally{ btn.disabled = false; }
+  finally{ btn.disabled = !S(); }
 });
 $('#btnBackup').addEventListener('click', async function(){
   var dl = await dlP;
   if(!dl){ toast('Backup download is not available in this view. Open the link in your browser or the Claude app.'); return; }
   try{
-    if(saveTimer) saveNow();
-    var payload = {app: 'ak-site-bom', v: 2, exported: new Date().toISOString(), sites: A.sites, prices: A.prices};
+    var payload = {app: 'ak-site-bom', v: 3, exported: new Date().toISOString(), sites: A.sites, prices: A.prices};
     await dl.save({filename: 'AK_Site_BOM_backup_' + isoDate(new Date()) + '.json', data: JSON.stringify(payload, null, 1)});
-    toast('Backup saved');
+    toast('Backup saved. Photos stay online and are not inside this file.');
   }catch(err){ dlError(err); }
 });
 $('#btnRestore').addEventListener('click', function(){ $('#fileRestore').value = ''; $('#fileRestore').click(); });
@@ -1269,21 +1608,89 @@ $('#fileRestore').addEventListener('change', function(e){
     try{ data = JSON.parse(String(fr.result)); }catch(err){ toast('That file is not a valid backup.'); return; }
     if(!data || data.app !== 'ak-site-bom' || !Array.isArray(data.sites) || !data.sites.length){ toast('That file is not an AK Site BOM backup.'); return; }
     var inc = data.sites.map(normSite);
-    var dup = inc.filter(function(n){ return A.sites.some(function(s){ return s.id === n.id; }); }).length;
+    var dup = inc.filter(function(n){ return !!site(n.id); }).length;
     confirmFlow([{title: 'Restore ' + inc.length + ' site' + (inc.length === 1 ? '' : 's') + '?',
-      text: dup ? dup + ' site(s) in this file already exist here and will be replaced by the backup copy. Other sites stay.' : 'The sites in this file will be added. Your current sites stay.',
+      text: dup ? dup + ' site(s) in this file already exist and will be replaced by the backup copy. Other sites stay. The change reaches everyone using this page.' : 'The sites in this file will be added online. Your current sites stay.',
       ok: 'Yes, restore'}], function(){
       inc.forEach(function(n){
         var i = -1; A.sites.forEach(function(s, k){ if(s.id === n.id) i = k; });
         if(i >= 0) A.sites[i] = n; else A.sites.push(n);
+        queueSave(n.id);
       });
-      if(data.prices && typeof data.prices === 'object') Object.keys(data.prices).forEach(function(k){ A.prices[k] = normQ(data.prices[k]); });
-      A.cur = inc[0].id; saveNow(); fillSite(); render(); window.scrollTo(0, 0); toast('Backup restored');
+      if(data.prices && typeof data.prices === 'object'){ Object.keys(data.prices).forEach(function(k){ A.prices[k] = normQ(data.prices[k]); }); queuePrices(); }
+      A.sites.sort(function(a, b){ return a.created - b.created; });
+      A.cur = inc[0].id; saveUi(); chrome(); fillSite(); render(); window.scrollTo(0, 0); toast('Backup restored');
     }, $('#btnRestore'));
   };
   fr.readAsText(f);
 });
 
-fillSite(); render(); setSaveLabel();
+/* ---------- live data from the online store ---------- */
+var firstShown = false, loadTimer = null;
+function onSites(snap){
+  var confirmed = !snap.metadata.fromCache;
+  if(confirmed){ stale = false; clearTimeout(loadTimer); }
+  var changedCur = false;
+  snap.docChanges().forEach(function(ch){
+    var id = ch.doc.id;
+    if(ch.type === 'removed'){
+      if(dirty[id] || inflight[id]) return;
+      if(site(id)){ A.sites = A.sites.filter(function(x){ return x.id !== id; }); if(id === A.cur) changedCur = true; }
+      return;
+    }
+    var data = ch.doc.data(); if(!data) return;
+    if(dirty[id] || inflight[id]) return;
+    var cur = site(id);
+    if(cur && cur.rev && cur.rev === data.rev) return;
+    var ns = normSite(Object.assign({}, data, {id: id}));
+    if(cur){ A.sites[A.sites.indexOf(cur)] = ns; if(id === A.cur) changedCur = true; }
+    else A.sites.push(ns);
+  });
+  A.sites.sort(function(a, b){ return a.created - b.created; });
+  if(snap.size > 0 || confirmed){ loaded = true; }
+  if(!site(A.cur)){
+    A.cur = A.sites.length ? A.sites[0].id : '';
+    changedCur = true; saveUi();
+  }
+  var first = loaded && !firstShown;
+  if(loaded) firstShown = true;
+  chrome(); paintSiteSelect();
+  if(first || changedCur){
+    if(!first && typingNow()){ pendingRender = true; toast('A teammate updated this site. Your view refreshes when you finish typing.'); }
+    else { fillSite(); render(); }
+  }
+  if(first && !readOnly) localData = readLocal();
+  if(first) renderNotices();
+}
+function onPrices(snap){
+  if(pricesDirty || pricesBusy) return;
+  A.prices = snap.exists ? normPrices((snap.data() || {}).prices) : {};
+}
+function dbError(e){
+  var c = e && e.code;
+  failing = c === 'revoked' ? 'access was withdrawn' : 'cannot read online storage (' + (c || 'error') + ')';
+  setStatus();
+}
+
+async function start(){
+  loadUi(); chrome();
+  var cl = window.claude;
+  if(!cl || !cl.use){ dbOff = true; chrome(); return; }
+  try{ DB = await cl.use('db'); }catch(e){ DB = null; }
+  if(!DB){ dbOff = true; chrome(); return; }
+  try{ ASSETS = await cl.use('assets'); }catch(e){ ASSETS = null; }
+  try{
+    var u = await cl.use('user');
+    if(u && (await u.can('data.write')) === false){ readOnly = true; }
+  }catch(e){}
+  loadTimer = setTimeout(function(){ if(!loaded || !stale){ stale = true; setStatus(); } }, 10000);
+  stale = false;
+  try{
+    DB.collection('sites').onSnapshot(onSites, dbError);
+    DB.doc('settings/prices').onSnapshot(onPrices, function(){});
+  }catch(e){ dbError(e); }
+  chrome();
+}
+start();
 })();
 </script>

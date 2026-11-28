@@ -206,6 +206,7 @@ tr.tot td{font-weight:700;border-bottom:0}
       </div>
     </div>
     <div class="actions">
+      <button type="button" class="btn" id="btnSave">Save</button>
       <button type="button" class="btn primary" id="btnDownload">Download Excel</button>
       <button type="button" class="btn danger" id="btnClear">Clear all</button>
     </div>
@@ -879,6 +880,19 @@ function flushAllNow(){
   Object.keys(dirty).forEach(function(id){ if(!inflight[id]) flush(id); });
   if(pricesDirty && !pricesBusy) flushPrices();
 }
+$('#btnSave').addEventListener('click', async function(){
+  var btn = this;
+  if(!DB || !S()){ toast('Nothing to save yet.'); return; }
+  if(readOnly){ toast('You have view-only access, so nothing can be saved.'); return; }
+  btn.disabled = true; toast('Saving…', true);
+  var s = S(); queueSave(s.id); if(pricesDirty) queuePrices();
+  flushAllNow();
+  var t0 = Date.now();
+  while(anyDirty() && !failing && Date.now() - t0 < 15000){ await new Promise(function(r){ setTimeout(r, 150); }); }
+  btn.disabled = false;
+  if(!anyDirty() && !failing) toast('Saved online · ' + stamp());
+  else toast(failing && failing !== 'retry' ? 'Not saved: ' + failing + '.' : 'Not saved yet. No connection, it will keep retrying.');
+});
 window.addEventListener('pagehide', flushAllNow);
 document.addEventListener('visibilitychange', function(){ if(document.hidden) flushAllNow(); });
 
@@ -989,6 +1003,7 @@ function chrome(){
   showState(dbOff ? 'blocked' : !loaded ? 'loading' : !has ? 'empty' : 'none');
   $('#btnDownload').disabled = !has;
   $('#btnClear').disabled = !has || readOnly;
+  $('#btnSave').disabled = !has || readOnly;
   $('#btnDelSite').disabled = !has || readOnly;
   $('#btnNewSite').disabled = !ready || readOnly;
   $('#btnRestore').disabled = !ready || readOnly;

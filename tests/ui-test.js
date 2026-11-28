@@ -65,6 +65,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  ok('site written online',[...store.keys()].some(k=>k.startsWith('sites/')));
  const rec=[...store.values()].find(v=>v&&v.site);ok('stored name',rec&&rec.site==='Sharma Residence'&&rec.rooms[0].name==='Master Bedroom');
  ok('status says Saved online',/Saved online/.test(await p.locator('#saveState').innerText()),await p.locator('#saveState').innerText());
+ await p.fill('#siteLoc','Kakinada 2');await p.click('#btnSave');await sleep(1200);
+ ok('Save button saves & confirms',/Saved online/.test(await p.locator('#toast').innerText())&&[...store.values()].find(v=>v&&v.site).loc==='Kakinada 2',await p.locator('#toast').innerText());
  // photos: room
  await p.setInputFiles('#fileUp',{name:'a.png',mimeType:'image/png',buffer:PNG});
  // need pendingTarget -> click Upload via chooser

@@ -817,6 +817,12 @@ function readLocal(){
 
 /* ---------- saving to the online store ---------- */
 var dirty = {}, inflight = {}, again = {}, timers = {}, base = {}, sentRevs = {};
+function withTimeout(p, ms, code){
+  return new Promise(function(res, rej){
+    var t = setTimeout(function(){ var e = new Error(code || 'timeout'); e.code = code || 'timeout'; rej(e); }, ms);
+    Promise.resolve(p).then(function(v){ clearTimeout(t); res(v); }, function(e){ clearTimeout(t); rej(e); });
+  });
+}
 function cp(o){ return JSON.parse(JSON.stringify(o)); }
 function rj(r){ return JSON.stringify(normSite({rooms: [r]}).rooms[0]); }
 function qj(x){ return JSON.stringify([x.quote, x.extras]); }
@@ -882,7 +888,7 @@ async function flush(id){
   var rev0 = s.rev, bad = null, sent = JSON.parse(JSON.stringify(s));
   (sentRevs[id] = sentRevs[id] || {})[rev0] = true;
   try{
-    await DB.doc('sites/' + id).set(sent);
+    await withTimeout(DB.doc('sites/' + id).set(sent), 20000);
     base[id] = cp(normSite(sent));
     var now = site(id); if(now && now.rev !== rev0) again[id] = true;
     failing = '';
@@ -907,7 +913,7 @@ async function flushPrices(){
   if(!DB) return;
   if(pricesBusy){ pricesAgain = true; return; }
   pricesBusy = true; var bad = null;
-  try{ await DB.doc('settings/prices').set({prices: JSON.parse(JSON.stringify(A.prices))}); if(!fatalSet()) failing = failing === 'retry' ? '' : failing; }
+  try{ await withTimeout(DB.doc('settings/prices').set({prices: JSON.parse(JSON.stringify(A.prices))}), 20000); if(!fatalSet()) failing = failing === 'retry' ? '' : failing; }
   catch(e){ bad = e; if(fatal(e)){ failing = errText(e); } else { failing = 'retry'; pricesTimer = setTimeout(flushPrices, 5000); } }
   pricesBusy = false;
   if(!bad){ if(pricesAgain){ pricesAgain = false; return flushPrices(); } pricesDirty = false; }
@@ -932,7 +938,15 @@ $('#btnSave').addEventListener('click', async function(){
   else toast(failing && failing !== 'retry' ? 'Not saved: ' + failing + '.' : 'Not saved yet. No connection, it will keep retrying.');
 });
 window.addEventListener('pagehide', flushAllNow);
-document.addEventListener('visibilitychange', function(){ if(document.hidden) flushAllNow(); });
+function recover(){
+  if(!DB || (failing && failing !== 'retry')) return;
+  Object.keys(dirty).forEach(function(id){ if(!inflight[id]){ clearTimeout(timers[id]); flush(id); } });
+  if(pricesDirty && !pricesBusy) flushPrices();
+}
+document.addEventListener('visibilitychange', function(){ if(document.hidden) flushAllNow(); else recover(); });
+window.addEventListener('online', recover);
+window.addEventListener('pageshow', recover);
+setInterval(function(){ if(!document.hidden) recover(); }, 12000);
 
 /* ---------- helpers ---------- */
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
@@ -1110,6 +1124,7 @@ function photoErr(e){
   if(c === 'quota_or_state') return 'Photo storage is full. Remove some photos first.';
   if(c === 'rate_limited') return 'Too many uploads at once. Wait a moment and try again.';
   if(c === 'not_granted' || c === 'capability_disabled' || c === 'capability_removed') return 'Photos can only be added by people with Editor access.';
+  if(c === 'upload_timeout') return 'The upload took too long. Check your connection and try again.';
   return 'Could not upload the photo. Check your connection and try again.';
 }
 async function addPhotos(files, t){
@@ -1118,8 +1133,8 @@ async function addPhotos(files, t){
     if((f.o.photos || []).length >= MAXP){ toast('Up to ' + MAXP + ' photos for each room or box.'); return; }
     busyN++; refreshPhotos(); toast('Uploading photo' + (files.length > 1 ? ' ' + (i + 1) + ' of ' + files.length : '') + '… please wait', true);
     try{
-      var blob = await shrink(files[i]);
-      var res = await ASSETS.upload(blob);
+      var blob; try{ blob = await withTimeout(shrink(files[i]), 25000); }catch(e0){ blob = files[i]; }
+      var res = await withTimeout(ASSETS.upload(blob), 90000, 'upload_timeout');
       var f2 = findOwner(t);
       if(!f2){ try{ await ASSETS.delete(res.id); }catch(e){} return; }
       f2.o.photos = (f2.o.photos || []).concat([res.id]);
@@ -1159,7 +1174,7 @@ $('#lbDel').addEventListener('click', async function(){
   var f = findOwner(lb); if(!f) return;
   var id = f.o.photos[lb.i]; f.o.photos = f.o.photos.filter(function(p){ return p !== id; });
   queueSave(S().id);
-  if(ASSETS){ try{ await ASSETS.delete(id); }catch(e){} }
+  if(ASSETS){ try{ await withTimeout(ASSETS.delete(id), 15000); }catch(e){} }
   var y = window.scrollY; render(); window.scrollTo(0, y); lbShow(); toast('Photo removed');
 });
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !$('#lightbox').hidden) lbClose(); });
@@ -1172,7 +1187,7 @@ function allPhotoIds(s){
 }
 async function deletePhotos(list){
   if(!ASSETS) return;
-  for(var i = 0; i < list.length; i++){ try{ await ASSETS.delete(list[i]); }catch(e){} }
+  for(var i = 0; i < list.length; i++){ try{ await withTimeout(ASSETS.delete(list[i]), 15000); }catch(e){} }
 }
 function loadThumb(id){
   return new Promise(function(res){

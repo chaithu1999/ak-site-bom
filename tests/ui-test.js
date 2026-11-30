@@ -3,7 +3,7 @@ const D='/tmp/claude-0/-home-claude/8630dd7a-42e4-5950-909c-dcb335b60bf0/scratch
 const res=[];const ok=(n,c,x)=>{res.push((c?'PASS ':'FAIL ')+n+(x!==undefined&&!c?'  → '+x:''));};
 // tiny valid jpeg (1x1) -> use a canvas-made one in page instead; blob route serves PNG
 const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC','base64');
-const store=new Map();const pages=new Set();const blobs=new Set();let failWrites=0,uploadFail=false,writes=0;
+const store=new Map();const pages=new Set();const blobs=new Set();let hangWrites=0,failWrites=0,uploadFail=false,writes=0;
 function snapAll(){return [...store.entries()].filter(([k])=>k.startsWith('sites/')).map(([k,v])=>({id:k.slice(6),data:v}));}
 async function pushAll(){for(const p of pages){try{await p.evaluate(()=>window.__push&&window.__push())}catch(e){}}}
 const INIT=(opts)=>{
@@ -42,7 +42,7 @@ async function mk(b,opts={},seed){
  await ctx.route('**/_blob/*',r=>{const id=r.request().url().split('/_blob/')[1];blobs.has(id)?r.fulfill({body:PNG,contentType:'image/png'}):r.fulfill({status:404,body:''})});
  const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!/fonts|ERR_FAILED|404/.test(m.text()))errs.push(m.text())});
  await p.exposeFunction('__getStore',()=>({sites:snapAll(),prices:store.get('settings/prices')||null}));
- await p.exposeFunction('__dbSet',async(path,j)=>{if(failWrites>0){failWrites--;return'network'};writes++;console.log('W',Date.now()%100000,path,JSON.parse(j).rooms.length,JSON.parse(j).rooms.map(r=>r.name).join(',')+' loc='+JSON.parse(j).loc);store.set(path,JSON.parse(j));setTimeout(pushAll,30);return'ok'});
+ await p.exposeFunction('__dbSet',async(path,j)=>{if(hangWrites>0){hangWrites--;return new Promise(()=>{})};if(failWrites>0){failWrites--;return'network'};writes++;console.log('W',Date.now()%100000,path,JSON.parse(j).rooms.length,JSON.parse(j).rooms.map(r=>r.name).join(',')+' loc='+JSON.parse(j).loc);store.set(path,JSON.parse(j));setTimeout(pushAll,30);return'ok'});
  await p.exposeFunction('__dbDel',async(path)=>{store.delete(path);setTimeout(pushAll,30)});
  let n=0;await p.exposeFunction('__upload',async()=>{if(uploadFail)return'fail';const id='blob'+Date.now().toString(36)+(n++);blobs.add(id);return id});
  await p.exposeFunction('__delBlob',async(id)=>{blobs.delete(id)});
@@ -131,6 +131,9 @@ console.log('DBG',JSON.stringify(await p.evaluate(()=>[document.querySelector('#
  ok('shows not saved while failing',/Not saved|Saving/.test(await p.locator('#saveState').innerText()),await p.locator('#saveState').innerText());
  await sleep(11000);
  ok('retry eventually saves',[...store.values()].find(v=>v&&v.site).site==='Sharma Villa'&&/Saved online/.test(await p.locator('#saveState').innerText()),await p.locator('#saveState').innerText());
+ // a save that never answers must not freeze saving
+ hangWrites=1;await p.fill('#siteName','Sharma Villa 2');await sleep(30000);
+ ok('hung save recovers',[...store.values()].find(v=>v&&v.site).site==='Sharma Villa 2'&&/Saved online/.test(await p.locator('#saveState').innerText()),await p.locator('#saveState').innerText());
  // upload failure
  uploadFail=true;const [fc3]=await Promise.all([p.waitForEvent('filechooser'),p.click('.roominfo [data-photo="up"]')]);
  await fc3.setFiles({name:'x.png',mimeType:'image/png',buffer:PNG});await sleep(800);

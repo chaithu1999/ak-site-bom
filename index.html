@@ -194,6 +194,7 @@ tr.tot td{font-weight:700;border-bottom:0}
 @media (prefers-reduced-motion:no-preference){
   .btn,.seg button,.tab{transition:background-color .12s,border-color .12s,color .12s}
 }
+button,input,select,textarea,summary,.thumb{touch-action:manipulation}
 </style>
 
 <header class="top">
@@ -296,6 +297,7 @@ function num(v){ var x = Number(v); return (v !== '' && v != null && isFinite(x)
 function r2(x){ return Math.round(x * 100) / 100; }
 function has(v){ return v !== '' && v != null && isFinite(Number(v)); }
 function plural(n, one, many){ return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+function gq(g){ var q = Math.floor(Number(g && g.qty)); return isFinite(q) && q >= 1 ? Math.min(q, 99) : 1; }
 function boardUsed(g){ return num(g.sw) + num(g.fan) + num(g.heavy) + num(g.sockS) + 2 * num(g.sockD); }
 function roomLabel(room, i){ return String(room.name || '').trim() || ('Room ' + (i + 1)); }
 function floorOf(room){ return String(room.floor || '').trim(); }
@@ -334,10 +336,10 @@ function boardGroups(st){
         if(String(g.size) !== sz) return;
         var k = [num(g.sw), num(g.fan), num(g.heavy), num(g.sockS), num(g.sockD), g.twoWay === 'Present' ? 1 : 0].join('|');
         if(!groups[k]){ groups[k] = {cfg: g, count: 0, map: {}, rorder: []}; keys.push(k); }
-        var gr = groups[k]; gr.count++; total++;
+        var gr = groups[k], q = gq(g); gr.count += q; total += q;
         var nm = roomLabel(room, ri);
         if(!gr.map[nm]){ gr.map[nm] = 0; gr.rorder.push(nm); }
-        gr.map[nm]++;
+        gr.map[nm] += q;
       });
     });
     if(total){
@@ -360,12 +362,13 @@ function totals(st){
     T.presence += num(room.presence); T.door += num(room.door);
     var ov = {name: roomLabel(room, ri), floor: floorOf(room), boards: 0, lightNos: 0, stripM: 0, watts: 0};
     room.gangs.forEach(function(g, gi){
-      T.gangTotal++; ov.boards++;
-      T.bySize[String(g.size)] = (T.bySize[String(g.size)] || 0) + 1;
-      T.sw += num(g.sw); T.fan += num(g.fan); T.sockS += num(g.sockS); T.sockD += num(g.sockD); T.heavy += num(g.heavy);
-      if(g.twoWay === 'Present') T.twoWay++;
+      var q = gq(g);
+      T.gangTotal += q; ov.boards += q;
+      T.bySize[String(g.size)] = (T.bySize[String(g.size)] || 0) + q;
+      T.sw += num(g.sw) * q; T.fan += num(g.fan) * q; T.sockS += num(g.sockS) * q; T.sockD += num(g.sockD) * q; T.heavy += num(g.heavy) * q;
+      if(g.twoWay === 'Present') T.twoWay += q;
       var used = boardUsed(g);
-      if(used > Number(g.size)) T.over.push(roomLabel(room, ri) + ' – gang box ' + (gi + 1) + ' (' + used + ' modules in a ' + g.size + ' modular board)');
+      if(used > Number(g.size)) T.over.push(roomLabel(room, ri) + ' – gang box ' + (gi + 1) + (q > 1 ? ' (×' + q + ')' : '') + ' (' + used + ' modules in a ' + g.size + ' modular board)');
     });
     (room.devices || []).forEach(function(d){
       var nm = String(d.name || '').trim(), q = num(d.qty);
@@ -498,41 +501,45 @@ function buildWorkbook(ExcelJS, st, dateStr, photoData){
 
   /* ---------- Automation ---------- */
   var A = wb.addWorksheet('Automation');
-  widths(A, [6, 14, 24, 12, 22, 10, 8, 10, 10, 10, 8, 8, 11, 10, 32, 32]);
-  top(A, 'AK SITE BOM – AUTOMATION', 16);
-  head(A, HR, ['S.No', 'Floor', 'Room', 'Gang Box Size', 'Gang Box Name', 'Switches', 'Fans', 'Single Sockets', 'Double Sockets', 'Heavy Loads', '2-Way', 'IR', 'Presence Sensor', 'Door Sensor', 'Other Devices', 'Extra Note']);
+  widths(A, [6, 14, 24, 12, 22, 9, 10, 8, 10, 10, 10, 8, 8, 11, 10, 32, 32]);
+  top(A, 'AK SITE BOM – AUTOMATION', 17);
+  head(A, HR, ['S.No', 'Floor', 'Room', 'Gang Box Size', 'Gang Box Name', 'No. of Boxes', 'Switches (each box)', 'Fans (each box)', 'Single Sockets (each box)', 'Double Sockets (each box)', 'Heavy Loads (each box)', '2-Way', 'IR', 'Presence Sensor', 'Door Sensor', 'Other Devices', 'Extra Note']);
   var r = FIRST;
   ord.forEach(function(o, k){
     var room = o.room, gangs = room.gangs.length ? room.gangs : [null], start = r;
     gangs.forEach(function(g){
       if(g){
-        A.getCell(r, 4).value = g.size + ' Gang'; A.getCell(r, 5).value = g.name || '';
-        A.getCell(r, 6).value = num(g.sw); A.getCell(r, 7).value = num(g.fan); A.getCell(r, 8).value = num(g.sockS);
-        A.getCell(r, 9).value = num(g.sockD); A.getCell(r, 10).value = num(g.heavy); A.getCell(r, 11).value = g.twoWay;
+        A.getCell(r, 4).value = g.size + ' Gang'; A.getCell(r, 5).value = g.name || ''; A.getCell(r, 6).value = gq(g);
+        A.getCell(r, 7).value = num(g.sw); A.getCell(r, 8).value = num(g.fan); A.getCell(r, 9).value = num(g.sockS);
+        A.getCell(r, 10).value = num(g.sockD); A.getCell(r, 11).value = num(g.heavy); A.getCell(r, 12).value = g.twoWay;
       }
       r++;
     });
     var end = r - 1;
     A.getCell(start, 1).value = k + 1; A.getCell(start, 2).value = floorOf(room);
     A.getCell(start, 3).value = roomLabel(room, o.idx);
-    A.getCell(start, 12).value = room.ir; A.getCell(start, 13).value = num(room.presence); A.getCell(start, 14).value = num(room.door);
-    A.getCell(start, 15).value = devText(room); A.getCell(start, 16).value = room.note || '';
-    box(A, start, end, 16, [1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14], [3, 5, 15, 16]);
-    if(end > start){ [1, 2, 3, 12, 13, 14, 15, 16].forEach(function(c){ A.mergeCells(start, c, end, c); }); }
+    A.getCell(start, 13).value = room.ir; A.getCell(start, 14).value = num(room.presence); A.getCell(start, 15).value = num(room.door);
+    A.getCell(start, 16).value = devText(room); A.getCell(start, 17).value = room.note || '';
+    box(A, start, end, 17, [1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [3, 5, 16, 17]);
+    if(end > start){ [1, 2, 3, 13, 14, 15, 16, 17].forEach(function(c){ A.mergeCells(start, c, end, c); }); }
     A.getCell(start, 3).font = {bold: true};
   });
   var aLast = r - 1;
   if(st.rooms.length){
-    var tr = r;
-    A.getCell(tr, 3).value = 'TOTAL'; A.getCell(tr, 4).value = T.gangTotal + ' boxes';
-    [[6, T.sw], [7, T.fan], [8, T.sockS], [9, T.sockD], [10, T.heavy], [13, T.presence], [14, T.door]].forEach(function(p){
-      var col = A.getColumn(p[0]).letter;
-      A.getCell(tr, p[0]).value = {formula: 'SUM(' + col + FIRST + ':' + col + aLast + ')', result: p[1]};
+    var tr = r, rng = function(c){ return c + FIRST + ':' + c + aLast; };
+    A.getCell(tr, 3).value = 'TOTAL (all boxes)'; A.getCell(tr, 4).value = T.gangTotal + ' boxes';
+    A.getCell(tr, 6).value = {formula: 'SUM(' + rng('F') + ')', result: T.gangTotal};
+    [[7, 'G', T.sw], [8, 'H', T.fan], [9, 'I', T.sockS], [10, 'J', T.sockD], [11, 'K', T.heavy]].forEach(function(p){
+      A.getCell(tr, p[0]).value = {formula: 'SUMPRODUCT(' + rng('F') + ',' + rng(p[1]) + ')', result: p[2]};
     });
-    A.getCell(tr, 11).value = {formula: 'COUNTIF(K' + FIRST + ':K' + aLast + ',"Present")', result: T.twoWay};
-    A.getCell(tr, 12).value = {formula: 'COUNTIF(L' + FIRST + ':L' + aLast + ',"Yes")', result: T.ir};
-    box(A, tr, tr, 16, [4, 6, 7, 8, 9, 10, 11, 12, 13, 14], []);
-    fillRow(A, tr, 16);
+    [[14, T.presence], [15, T.door]].forEach(function(p){
+      var col = A.getColumn(p[0]).letter;
+      A.getCell(tr, p[0]).value = {formula: 'SUM(' + rng(col) + ')', result: p[1]};
+    });
+    A.getCell(tr, 12).value = {formula: 'SUMPRODUCT((' + rng('L') + '="Present")*' + rng('F') + ')', result: T.twoWay};
+    A.getCell(tr, 13).value = {formula: 'COUNTIF(' + rng('M') + ',"Yes")', result: T.ir};
+    box(A, tr, tr, 17, [4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], []);
+    fillRow(A, tr, 17);
   }
   A.views = [{state: 'frozen', ySplit: HR}]; page(A);
 
@@ -727,7 +734,7 @@ var localData = null;
 
 function uid(){ return Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3); }
 function clean(s){ return String(s).replace(/[^a-z0-9]/gi, ''); }
-function newGang(){ return {id: uid(), size: '4', name: '', sw: 0, fan: 0, sockS: 0, sockD: 0, heavy: 0, twoWay: 'Absent', photos: []}; }
+function newGang(){ return {id: uid(), size: '4', name: '', qty: 1, sw: 0, fan: 0, sockS: 0, sockD: 0, heavy: 0, twoWay: 'Absent', photos: []}; }
 function newLight(){ return {id: uid(), type: 'Panel', place: '', temp: '3K', tunable: 'No', dimmable: 'No', angle: '', watts: '', qty: 1, note: ''}; }
 function newDev(){ return {id: uid(), name: '', qty: 1, note: ''}; }
 function newRoom(){ return {id: uid(), name: '', floor: '', ceilH: '', falseCeil: '', gangs: [newGang()], ir: 'No', presence: 0, door: 0, note: '', devices: [], lights: [], photos: []}; }
@@ -759,7 +766,7 @@ function normSite(s){
     (Array.isArray(r.gangs) ? r.gangs : []).forEach(function(g){
       if(!g || typeof g !== 'object') return;
       var legacy = g.sockS === undefined && g.sockD === undefined ? cnt(g.sock) : 0;
-      room.gangs.push({id: clean(g.id || uid()) || uid(), size: pick(g.size, SIZES, '4'), name: String(g.name || ''),
+      room.gangs.push({id: clean(g.id || uid()) || uid(), size: pick(g.size, SIZES, '4'), name: String(g.name || ''), qty: gq(g),
         sw: cnt(g.sw), fan: cnt(g.fan), sockS: g.sockS === undefined ? legacy : cnt(g.sockS), sockD: cnt(g.sockD), heavy: cnt(g.heavy),
         twoWay: g.twoWay === 'Present' ? 'Present' : 'Absent', photos: normPhotos(g.photos)});
     });
@@ -957,15 +964,15 @@ function seg(at, key, opts, cur){
     return '<button type="button" class="' + (on ? 'on' : '') + '" aria-pressed="' + on + '" ' + at + ' data-seg="' + key + '" data-val="' + esc(o) + '">' + esc(o) + '</button>';
   }).join('') + '</div>';
 }
-function stepper(at, key, val, label){
+function stepper(at, key, val, label, min){
   return '<div class="step"><button type="button" class="stp" data-step="-1" aria-label="Decrease ' + esc(label) + '">−</button>' +
-    '<input type="number" inputmode="numeric" min="0" step="1" value="' + esc(val) + '" ' + at + ' data-k="' + key + '" data-num="int" aria-label="' + esc(label) + '">' +
+    '<input type="number" inputmode="numeric" min="' + (min || 0) + '" step="1" value="' + esc(val) + '" ' + at + ' data-k="' + key + '" data-num="int" aria-label="' + esc(label) + '">' +
     '<button type="button" class="stp" data-step="1" aria-label="Increase ' + esc(label) + '">+</button></div>';
 }
 function field(label, inner, cls){ return '<div class="fld ' + (cls || '') + '"><span class="lbl">' + label + '</span>' + inner + '</div>'; }
 function fitText(g){
   var u = boardUsed(g), n = Number(g.size);
-  return u > n ? 'Over by ' + (u - n) + ' · use a bigger box' : u + ' of ' + n + ' modules used';
+  return u > n ? 'Over by ' + (u - n) + ' · use a bigger box' : u + ' of ' + n + ' modules used' + (gq(g) > 1 ? ' in each box' : '');
 }
 function inr(n){ return '₹' + Number(n).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
 function typingNow(){
@@ -1066,18 +1073,20 @@ function chrome(){
 }
 
 /* ---------- photos ---------- */
+function pFull(p){ return String(p).slice(0, 32); }
+function pThumb(p){ p = String(p); return p.length === 64 ? p.slice(32) : p; }
+function pIds(p){ p = String(p); return p.length === 64 ? [p.slice(0, 32), p.slice(32)] : [p]; }
 function photoOwner(r, g){ return g || r; }
 function photoBlock(r, g){
   var o = photoOwner(r, g), at = ids(r, g), list = o.photos || [], n = list.length;
   var thumbs = list.map(function(p, i){
-    return '<button type="button" class="thumb" data-view="' + i + '" ' + at + ' aria-label="View photo ' + (i + 1) + '"><img src="/_blob/' + esc(p) + '" alt="" loading="lazy" decoding="async"></button>';
+    return '<button type="button" class="thumb" data-view="' + i + '" ' + at + ' aria-label="View photo ' + (i + 1) + '"><img src="/_blob/' + esc(pThumb(p)) + '" alt="" loading="lazy" decoding="async" width="72" height="72"></button>';
   }).join('');
   var can = ASSETS && !readOnly && n < MAXP && busyN === 0;
   return '<div class="photos"><span class="lbl">Photos' + (n ? ' (' + n + ')' : '') + '</span>' +
     (thumbs ? '<div class="prow">' + thumbs + '</div>' : '') +
     '<div class="prow">' + (ASSETS && !readOnly
-      ? '<button type="button" class="btn small" data-photo="cam" ' + at + (can ? '' : ' disabled') + '>Take photo</button>' +
-        '<button type="button" class="btn small" data-photo="up" ' + at + (can ? '' : ' disabled') + '>Upload photo</button>' +
+      ? '<button type="button" class="btn small" data-photo="up" ' + at + (can ? '' : ' disabled') + '>Add photo</button>' +
         (n >= MAXP ? '<span class="pcount">Limit of ' + MAXP + ' reached</span>' : '')
       : (n ? '' : '<span class="pcount">No photos yet</span>')) + '</div></div>';
 }
@@ -1109,13 +1118,20 @@ async function shrink(file){
   }catch(e){
     var url = URL.createObjectURL(file);
     try{ var im = await loadImg(url); src = im; w = im.naturalWidth; h = im.naturalHeight; close = function(){ URL.revokeObjectURL(url); }; }
-    catch(e2){ URL.revokeObjectURL(url); return file; }
+    catch(e2){ URL.revokeObjectURL(url); return {full: file, thumb: null}; }
   }
   var sc = Math.min(1, 1280 / Math.max(w, h)), cw = Math.max(1, Math.round(w * sc)), ch = Math.max(1, Math.round(h * sc));
   var c = document.createElement('canvas'); c.width = cw; c.height = ch;
   c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+  var ts = Math.min(1, 240 / Math.max(w, h)), tw = Math.max(1, Math.round(w * ts)), th = Math.max(1, Math.round(h * ts));
+  var c2 = document.createElement('canvas'); c2.width = tw; c2.height = th;
+  c2.getContext('2d').drawImage(src, 0, 0, tw, th);
   if(close) close();
-  return await new Promise(function(res){ c.toBlob(function(b){ res(b || file); }, 'image/jpeg', 0.78); });
+  var full = await new Promise(function(res){ c.toBlob(function(b){ res(b || file); }, 'image/jpeg', 0.78); });
+  await new Promise(function(r){ setTimeout(r, 20); });
+  var thumb = await new Promise(function(res){ c2.toBlob(function(b){ res(b); }, 'image/jpeg', 0.7); });
+  c.width = c.height = c2.width = c2.height = 1;
+  return {full: full, thumb: thumb};
 }
 function photoErr(e){
   var c = e && e.code;
@@ -1133,11 +1149,14 @@ async function addPhotos(files, t){
     if((f.o.photos || []).length >= MAXP){ toast('Up to ' + MAXP + ' photos for each room or box.'); return; }
     busyN++; refreshPhotos(); toast('Uploading photo' + (files.length > 1 ? ' ' + (i + 1) + ' of ' + files.length : '') + '… please wait', true);
     try{
-      var blob; try{ blob = await withTimeout(shrink(files[i]), 25000); }catch(e0){ blob = files[i]; }
-      var res = await withTimeout(ASSETS.upload(blob), 90000, 'upload_timeout');
+      var sh; try{ sh = await withTimeout(shrink(files[i]), 25000); }catch(e0){ sh = {full: files[i], thumb: null}; }
+      var res = await withTimeout(ASSETS.upload(sh.full), 90000, 'upload_timeout'), entry = res.id;
+      if(sh.thumb && String(res.id).length === 32){
+        try{ var tr = await withTimeout(ASSETS.upload(sh.thumb), 45000, 'upload_timeout'); if(String(tr.id).length === 32) entry = res.id + tr.id; else { try{ await ASSETS.delete(tr.id); }catch(e5){} } }catch(e4){}
+      }
       var f2 = findOwner(t);
-      if(!f2){ try{ await ASSETS.delete(res.id); }catch(e){} return; }
-      f2.o.photos = (f2.o.photos || []).concat([res.id]);
+      if(!f2){ await deletePhotos([entry]); return; }
+      f2.o.photos = (f2.o.photos || []).concat([entry]);
       queueSave(S().id);
       toast('Photo added');
     }catch(e){ toast(photoErr(e)); }
@@ -1157,7 +1176,7 @@ function lbShow(){
   var f = findOwner(lb); if(!f || !(f.o.photos || []).length){ $('#lightbox').hidden = true; lb = null; return; }
   var list = f.o.photos; lb.i = Math.max(0, Math.min(lb.i, list.length - 1));
   var ri = S().rooms.indexOf(f.r), gi = lb.g ? f.r.gangs.indexOf(f.o) : -1;
-  $('#lbImg').src = '/_blob/' + list[lb.i];
+  $('#lbImg').src = '/_blob/' + pFull(list[lb.i]);
   $('#lbCap').textContent = roomLabel(f.r, ri) + (gi >= 0 ? ' · Gang box ' + (gi + 1) : ' · Room') + '  (' + (lb.i + 1) + ' of ' + list.length + ')';
   $('#lbPrev').hidden = $('#lbNext').hidden = list.length < 2;
   $('#lbDel').hidden = readOnly;
@@ -1174,7 +1193,7 @@ $('#lbDel').addEventListener('click', async function(){
   var f = findOwner(lb); if(!f) return;
   var id = f.o.photos[lb.i]; f.o.photos = f.o.photos.filter(function(p){ return p !== id; });
   queueSave(S().id);
-  if(ASSETS){ try{ await withTimeout(ASSETS.delete(id), 15000); }catch(e){} }
+  await deletePhotos([id]);
   var y = window.scrollY; render(); window.scrollTo(0, y); lbShow(); toast('Photo removed');
 });
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !$('#lightbox').hidden) lbClose(); });
@@ -1187,7 +1206,7 @@ function allPhotoIds(s){
 }
 async function deletePhotos(list){
   if(!ASSETS) return;
-  for(var i = 0; i < list.length; i++){ try{ await withTimeout(ASSETS.delete(list[i]), 15000); }catch(e){} }
+  for(var i = 0; i < list.length; i++){ var two = pIds(list[i]); for(var j = 0; j < two.length; j++){ try{ await withTimeout(ASSETS.delete(two[j]), 15000); }catch(e){} } }
 }
 function loadThumb(id){
   return new Promise(function(res){
@@ -1225,11 +1244,12 @@ function roomInfo(r){
 function gangHTML(r, g, gi){
   var at = ids(r, g), over = boardUsed(g) > Number(g.size);
   return '<div class="gang" data-gang="' + esc(g.id) + '">' +
-    '<div class="card-top"><strong>Gang box ' + (gi + 1) + '</strong><div class="card-meta"><span class="fit' + (over ? ' over' : '') + '">' + fitText(g) + '</span>' +
+    '<div class="card-top"><strong>Gang box ' + (gi + 1) + (gq(g) > 1 ? ' <span class="pcount">× ' + gq(g) + ' boxes</span>' : '') + '</strong><div class="card-meta"><span class="fit' + (over ? ' over' : '') + '">' + fitText(g) + '</span>' +
     '<button type="button" class="btn small danger" data-del="gang" ' + at + '>Remove</button></div></div>' +
     '<div class="grid">' +
       field('Box size (modular)', seg(at, 'size', SIZES, g.size), 'full') +
       field('Box name', '<input type="text" ' + at + ' data-k="name" value="' + esc(g.name) + '" placeholder="e.g. Bedside left" autocomplete="off">', 'full') +
+      field('How many such boxes?', stepper(at, 'qty', gq(g), 'Number of such gang boxes', 1), 'full') +
       field('Switches', stepper(at, 'sw', g.sw, 'Switches')) +
       field('Fans', stepper(at, 'fan', g.fan, 'Fans')) +
       field('Heavy loads', stepper(at, 'heavy', g.heavy, 'Heavy loads')) +
@@ -1449,7 +1469,14 @@ function applyPrice(q, f, raw){
   }
 }
 
-var pendingRender = false;
+var pendingRender = false, lastTouch = 0;
+['touchstart', 'touchmove', 'pointerdown', 'scroll'].forEach(function(ev){ window.addEventListener(ev, function(){ lastTouch = Date.now(); }, {passive: true, capture: true}); });
+function busyNow(){ return typingNow() || Date.now() - lastTouch < 2500; }
+function laterRender(){
+  if(!pendingRender) return;
+  if(busyNow()){ setTimeout(laterRender, 1000); return; }
+  pendingRender = false; fillSite(); render();
+}
 function render(focusSel){
   var s = S(), tab = A.tab;
   ['auto', 'light', 'sum', 'quote'].forEach(function(t){ $('#tab-' + t).setAttribute('aria-selected', String(t === tab)); });
@@ -1486,6 +1513,7 @@ function setField(el){
   if(el.dataset.num === 'int') v = cnt(v);
   else if(el.dataset.num === 'dec') v = (v === '' || !isFinite(Number(v))) ? '' : Math.max(0, Number(v));
   if(k === 'qty' && v === '' && t.kind === 'l') v = 0;
+  if(k === 'qty' && t.kind === 'g') v = Math.min(99, Math.max(1, v || 1));
   t.o[k] = v; refreshFit(el, t); scheduleSave();
 }
 view.addEventListener('input', function(e){
@@ -1529,7 +1557,7 @@ view.addEventListener('click', function(e){
   }
   if(d.step){
     var inp = b.parentElement.querySelector('input');
-    inp.value = Math.max(0, cnt(inp.value) + Number(d.step));
+    inp.value = Math.max(Number(inp.min) || 0, cnt(inp.value) + Number(d.step));
     inp.dispatchEvent(new Event('input', {bubbles: true})); return;
   }
   if(d.toggle === 'room'){ folded[d.r] = !folded[d.r]; render(); return; }
@@ -1659,7 +1687,7 @@ $('#btnDownload').addEventListener('click', async function(){
     if(pids.length){
       toast('Preparing ' + pids.length + ' photo' + (pids.length === 1 ? '' : 's') + '…', true);
       for(var i = 0; i < pids.length; i += 4){
-        var chunk = pids.slice(i, i + 4), got = await Promise.all(chunk.map(loadThumb));
+        var chunk = pids.slice(i, i + 4), got = await Promise.all(chunk.map(function(p){ return loadThumb(pFull(p)); }));
         chunk.forEach(function(id, k){ if(got[k]) photoData[id] = got[k]; });
       }
     }
@@ -1745,7 +1773,7 @@ function onSites(snap){
   if(loaded) firstShown = true;
   chrome(); paintSiteSelect();
   if(first || changedCur){
-    if(!first && typingNow()){ pendingRender = true; toast('A teammate updated this site. Your view refreshes when you finish typing.'); }
+    if(!first && busyNow()){ if(!pendingRender){ pendingRender = true; setTimeout(laterRender, 1000); } toast('A teammate updated this site. Your view refreshes in a moment.'); }
     else { fillSite(); render(); }
   }
   if(first && !readOnly) localData = readLocal();

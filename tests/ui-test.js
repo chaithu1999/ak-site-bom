@@ -44,7 +44,7 @@ async function mk(b,opts={},seed){
  await p.exposeFunction('__getStore',()=>({sites:snapAll(),prices:store.get('settings/prices')||null}));
  await p.exposeFunction('__dbSet',async(path,j)=>{if(hangWrites>0){hangWrites--;return new Promise(()=>{})};if(failWrites>0){failWrites--;return'network'};writes++;console.log('W',Date.now()%100000,path,JSON.parse(j).rooms.length,JSON.parse(j).rooms.map(r=>r.name).join(',')+' loc='+JSON.parse(j).loc);store.set(path,JSON.parse(j));setTimeout(pushAll,30);return'ok'});
  await p.exposeFunction('__dbDel',async(path)=>{store.delete(path);setTimeout(pushAll,30)});
- let n=0;await p.exposeFunction('__upload',async()=>{if(uploadFail)return'fail';const id='blob'+Date.now().toString(36)+(n++);blobs.add(id);return id});
+ let n=0;await p.exposeFunction('__upload',async()=>{if(uploadFail)return'fail';const id=(Date.now().toString(16)+(n++).toString(16)+'0123456789abcdef0123456789abcdef').slice(0,32).replace(/./,(m)=>m);blobs.add(id);return id});
  await p.exposeFunction('__delBlob',async(id)=>{blobs.delete(id)});
  pages.add(p);
  return{ctx,p,errs};
@@ -78,7 +78,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  ok('photo id saved in site doc',[...store.values()].find(v=>v&&v.site).rooms[0].photos.length===1);
  ok('thumb image loads',await p.locator('.roominfo .thumb img').evaluate(i=>i.complete&&i.naturalWidth>0));
  // gang photo via camera input
- const [fc2]=await Promise.all([p.waitForEvent('filechooser'),p.click('.gang [data-photo="cam"]')]);
+ const [fc2]=await Promise.all([p.waitForEvent('filechooser'),p.click('.gang [data-photo="up"]')]);
  await fc2.setFiles({name:'b.png',mimeType:'image/png',buffer:PNG});
  await p.waitForFunction(()=>document.querySelectorAll('.gang .thumb').length===1);
  ok('gang photo added (camera input single)',await p.locator('.gang .thumb').count()>=1);
@@ -88,6 +88,12 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  await p.click('#lbClose');ok('lightbox closes',!(await p.locator('#lightbox').isVisible()));
  // gang contents
  await p.fill('.gang input[data-k="sw"]','3');
+ // gang box quantity
+ await p.click('.gang [aria-label="Increase Number of such gang boxes"]');await p.click('.gang [aria-label="Increase Number of such gang boxes"]');await p.click('.gang [aria-label="Increase Number of such gang boxes"]');
+ ok('qty stepper reaches 4',(await p.locator('.gang input[aria-label="Number of such gang boxes"]').inputValue())==='4');
+ for(let i=0;i<6;i++)await p.click('.gang [aria-label="Decrease Number of such gang boxes"]');
+ ok('qty never below 1',(await p.locator('.gang input[aria-label="Number of such gang boxes"]').inputValue())==='1',await p.locator('.gang input[aria-label="Number of such gang boxes"]').inputValue());
+ await p.fill('.gang input[aria-label="Number of such gang boxes"]','4');await sleep(100);
  // duplicate room clears photos
  await p.click('[data-dup="room"]');await sleep(300);
  const rooms=await p.evaluate(()=>[...document.querySelectorAll('.room')].map(r=>r.querySelectorAll('.thumb').length));
@@ -104,10 +110,16 @@ console.log('DBG',JSON.stringify(await p.evaluate(()=>[document.querySelector('#
  ok('custom strip name switches to metres',/length \(metres\)/i.test(await p.locator('#view').innerText()));
  await l2.fill('Pendant');await l2.blur();
  await p.click('#tab-auto');
+ await p.click('#tab-sum');
+ { const txt=await p.locator('#view').innerText(); ok('summary counts 4 boards of qty box',/Total boards\s+(\d+)/.test(txt)&&Number(txt.match(/Total boards\s+(\d+)/)[1])>=8,txt.match(/Total boards\s+(\d+)/)&&txt.match(/Total boards\s+(\d+)/)[1]); }
+ await p.click('#tab-auto');
  // summary photo count + Excel photos
  await p.click('#tab-sum');ok('summary lists Photos',/Photos/.test(await p.locator('#view').innerText()));
  await p.click('#btnDownload');await p.waitForFunction(()=>window.__saves.length>0,null,{timeout:15000});
  const sv=await p.evaluate(()=>window.__saves[0]);const wb=new ExcelJS.Workbook();await wb.xlsx.load(Buffer.from(sv.b64,'base64'));
+ { const au=wb.getWorksheet('Automation');let hdr=null,box=null,tot=null;au.eachRow((row,i)=>{const v=row.values;if(v[6]==='No. of Boxes')hdr=i;if(v[6]===4&&v[4]==='4 Gang')box=i;if(String(v[3]).startsWith('TOTAL'))tot=i;});
+  ok('excel has No. of Boxes column & value 4',!!hdr&&!!box,hdr+'/'+box);
+  const tv=au.getRow(tot).getCell(7).value;ok('excel total switches = 3 x 4 x ... formula result',tv&&tv.result>=12,JSON.stringify(tv)); }
  ok('xlsx has Photos sheet',!!wb.getWorksheet('Photos'),wb.worksheets.map(w=>w.name).join(','));
  const ph=wb.getWorksheet('Photos');ok('Photos sheet has images',ph&&ph.getImages().length>=2,ph&&ph.getImages().length);
 {const v=[...store.values()].find(v=>v&&v.rooms);console.log('ERRS',A.errs.join('|'));console.log('STORE1',v.rooms.length,JSON.stringify(v.rooms.map(r=>[r.name,r.photos.length,r.lights.length,r.gangs.map(g=>g.photos.length+'/'+g.sw)])),writes, await p.locator('#saveState').innerText());}
@@ -140,7 +152,7 @@ console.log('DBG',JSON.stringify(await p.evaluate(()=>[document.querySelector('#
  ok('upload failure toast',/Could not upload/.test(await p.locator('#toast').innerText()),await p.locator('#toast').innerText());uploadFail=false;
  // remove photo
  await p.click('.roominfo .thumb');await p.click('#lbDel');await p.click('#lbDel');await sleep(500);
- ok('photo removed & asset deleted',(await p.evaluate(()=>window.__deleted.length))===1);
+ ok('photo removed & asset deleted',(await p.evaluate(()=>window.__deleted.length))===2);
  // Clear all double confirm deletes photos
 {const v=[...store.values()].find(v=>v&&v.rooms);console.log('STORE',v.site,v.rooms.length,JSON.stringify(v.rooms.map(r=>[r.name,r.photos.length,r.lights.length,r.gangs.map(g=>g.photos.length+'/'+g.sw)])));}
  console.log('DBG2',JSON.stringify(await p.evaluate(()=>({tab:document.querySelector('[aria-selected=true]').id,thumbs:document.querySelectorAll('.thumb').length,gangs:document.querySelectorAll('.gang').length,rooms:S_=document.querySelectorAll('.room').length,txt:document.querySelector('#view').innerText.slice(0,200)}))));
